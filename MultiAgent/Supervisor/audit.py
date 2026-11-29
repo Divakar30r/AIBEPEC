@@ -32,7 +32,8 @@ import weights as fb_weights  # noqa: E402
 from schema import build_plan  # noqa: E402
 from settings import Config  # noqa: E402
 
-AUTHORS = (("LLM", "llm_applied"), ("Human", "user_applied"), ("Repair", "repair_applied"))
+AUTHORS = (("LLM", "llm_applied"), ("Human", "user_applied"), ("Repair", "repair_applied"),
+           ("Program", "program_applied"))
 
 
 def _cell(draft: dict[str, Any], table: str, record: int | None) -> dict[str, Any] | None:

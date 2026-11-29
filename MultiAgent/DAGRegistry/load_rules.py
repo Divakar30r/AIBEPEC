@@ -390,7 +390,7 @@ def export_registry(reg: Registry) -> dict[str, Any]:
 
     return {
         "version": reg.version,
-        "evaluation_order": [f"{t}.{f}" for t, f in reg.order],
+        "fields": sorted(f"{t}.{f}" for t, f in reg.order),
         "dependency_graph": {f"{t}.{f}": [f"{a}.{b}" for a, b in d] for (t, f), d in reg.graph.items()},
         "rules": {
             f"{t}.{f}": {

@@ -1,9 +1,16 @@
 """Stateless LLM call: Hugging Face router -> Featherless AI, via the OpenAI client."""
 from __future__ import annotations
 
+import os
+
 from openai import OpenAI
 
 from config import Settings, settings
+
+# "Thinking" models (e.g. DeepSeek-V4.1-Flash) otherwise spend the whole max_tokens on hidden reasoning and
+# return no text. "none" switches it off (same as LLMEffects/llm.py); set XTERNAL_REASONING_EFFORT= (empty)
+# to leave the model's default.
+REASONING_EFFORT = os.getenv("XTERNAL_REASONING_EFFORT", "none")
 
 
 def ask(system: str, user: str, cfg: Settings = settings) -> str:
@@ -16,5 +23,12 @@ def ask(system: str, user: str, cfg: Settings = settings) -> str:
         messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
         temperature=cfg.hf_temperature,
         max_tokens=cfg.hf_max_new_tokens,
+        **({"reasoning_effort": REASONING_EFFORT} if REASONING_EFFORT else {}),
     )
-    return resp.choices[0].message.content or ""
+    choice = resp.choices[0]
+    text = choice.message.content or ""
+    if not text.strip():
+        raise RuntimeError(f"LLM returned no text (finish_reason={choice.finish_reason!r}, model {cfg.hf_model}, "
+                           f"max_tokens={cfg.hf_max_new_tokens}) - raise HF_MAX_NEW_TOKENS in XternalLoad/.env, "
+                           "or keep XTERNAL_REASONING_EFFORT=none for thinking models")
+    return text

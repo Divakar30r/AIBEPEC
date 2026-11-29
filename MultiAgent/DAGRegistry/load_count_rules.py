@@ -98,9 +98,47 @@ def _by_target(rules: list[dict[str, Any]]) -> dict[str, list[str]]:
     return {t: sorted(fs) for t, fs in sorted(out.items())}
 
 
+def loads_lenient(text: str) -> Any:
+    """json.loads that also accepts /* block */ and // line comments and trailing commas (so rules can be
+    commented out in PolRefCount.json). Text inside strings is never touched."""
+    out, i, n, in_str = [], 0, len(text), False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 1
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            if end < 0:
+                raise CountRuleError("unclosed /* comment")
+            i = end + 1
+        elif text.startswith("//", i):
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        elif ch in "]}":  # drop a trailing comma before a closing bracket
+            j = len(out) - 1
+            while j >= 0 and out[j].isspace():
+                j -= 1
+            if j >= 0 and out[j] == ",":
+                del out[j]
+            out.append(ch)
+        else:
+            out.append(ch)
+        i += 1
+    return json.loads("".join(out))
+
+
 def main(path: Path = DEFAULT_PATH) -> None:
     data = path.read_bytes()
-    dump = build_dump(json.loads(data), hashlib.sha256(data).hexdigest()[:12])
+    dump = build_dump(loads_lenient(data.decode("utf-8")), hashlib.sha256(data).hexdigest()[:12])
     OUT_PATH.write_text(json.dumps(dump, indent=2), encoding="utf-8")
     print(f"version={dump['version']} rules={len(dump['rules'])} -> {OUT_PATH}")
 

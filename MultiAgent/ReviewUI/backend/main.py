@@ -246,6 +246,11 @@ def add_pair(body: Pair) -> dict[str, Any]:
     return {"added": body.section, "unit_removed": meta is not None}
 
 
+from . import setup as setup_api  # noqa: E402  (Setup tab: one-time steps + rule programs)
+
+setup_api.make_test_endpoint(lambda run_id: _path(load_config(), run_id))
+app.include_router(setup_api.router)
+
 DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if DIST.exists():  # production: the built React app on the same port
     app.mount("/", StaticFiles(directory=DIST, html=True), name="ui")

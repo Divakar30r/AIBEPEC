@@ -17,6 +17,7 @@
     "field_desc": "../FieldDesc.MD",
     "registry_dump": "../DAGRegistry/registry_dump.json",
     "count_dump": "../DAGRegistry/count_dump.json",
+    "rule_programs": "../DAGRegistry/rule_programs.json",
     "mapping": "../XternalLoad/mapping.json",
     "output_dir": "output"
   },

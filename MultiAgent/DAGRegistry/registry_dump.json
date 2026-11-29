@@ -1,19 +1,19 @@
 {
   "version": "16c8c2eef4c3",
-  "evaluation_order": [
+  "fields": [
+    "PolMaster.EffectiveDate",
+    "PolMaster.Frequency",
     "PolMaster.JurisdictionState",
+    "PolMaster.Language",
     "PolMaster.PolicyStatus",
     "PolMaster.PolicyType",
     "PolMaster.SystemDate",
-    "PolStakes.Gender",
-    "PolMaster.Language",
-    "PolMaster.Frequency",
     "PolMaster.Term",
     "PolMaster.ThirdParty",
-    "PolStakes.StakerCodes.Unique",
-    "PolMaster.EffectiveDate",
+    "PolStakes.Gender",
+    "PolStakes.StakerAge",
     "PolStakes.StakerCodes.Additional",
-    "PolStakes.StakerAge"
+    "PolStakes.StakerCodes.Unique"
   ],
   "dependency_graph": {
     "PolMaster.JurisdictionState": [
@@ -26,12 +26,12 @@
       "PolMaster.ThirdParty",
       "PolStakes.StakerCodes.Unique"
     ],
+    "PolStakes.StakerCodes.Additional": [
+      "PolStakes.StakerAge"
+    ],
     "PolStakes.StakerCodes.Unique": [
       "PolStakes.StakerAge",
       "PolStakes.StakerCodes.Additional"
-    ],
-    "PolStakes.StakerCodes.Additional": [
-      "PolStakes.StakerAge"
     ],
     "PolMaster.SystemDate": [
       "PolMaster.EffectiveDate"

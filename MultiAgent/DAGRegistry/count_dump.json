@@ -1,5 +1,5 @@
 {
-  "version": "66e6923bff34",
+  "version": "5b5854c7922e",
   "source": "PolRefCount.json",
   "semantics": {
     "no_match": "allowed",
@@ -7,11 +7,6 @@
     "conditions": "AND within a combination"
   },
   "involved_fields_by_target": {
-    "PolStakes.StakerCodes.Additional": [
-      "PolMaster.PolicyType",
-      "PolStakes.StakerCodes.Additional",
-      "PolStakes.StakerCodes.Unique"
-    ],
     "PolStakes.StakerCodes.Unique": [
       "PolMaster.PolicyType",
       "PolStakes.StakerCodes.Unique"
@@ -149,84 +144,6 @@
           "allowed": false,
           "involved_fields": [
             "PolMaster.PolicyType",
-            "PolStakes.StakerCodes.Unique"
-          ]
-        }
-      ]
-    },
-    {
-      "target": "PolStakes.StakerCodes.Additional",
-      "value": "OWN",
-      "counts_records_of": "PolStakes",
-      "depends_on": [
-        "PolMaster.PolicyType",
-        "PolStakes.StakerCodes.Unique"
-      ],
-      "involved_fields": [
-        "PolMaster.PolicyType",
-        "PolStakes.StakerCodes.Additional",
-        "PolStakes.StakerCodes.Unique"
-      ],
-      "combinations": [
-        {
-          "when": {
-            "PolMaster.PolicyType": {
-              "any": true
-            },
-            "PolStakes.StakerCodes.Unique": {
-              "in": [
-                "INS",
-                "SPS"
-              ]
-            }
-          },
-          "count": {
-            "min": 0,
-            "max": 1
-          },
-          "allowed": true,
-          "involved_fields": [
-            "PolMaster.PolicyType",
-            "PolStakes.StakerCodes.Additional",
-            "PolStakes.StakerCodes.Unique"
-          ]
-        }
-      ]
-    },
-    {
-      "target": "PolStakes.StakerCodes.Additional",
-      "value": "PAY",
-      "counts_records_of": "PolStakes",
-      "depends_on": [
-        "PolMaster.PolicyType",
-        "PolStakes.StakerCodes.Unique"
-      ],
-      "involved_fields": [
-        "PolMaster.PolicyType",
-        "PolStakes.StakerCodes.Additional",
-        "PolStakes.StakerCodes.Unique"
-      ],
-      "combinations": [
-        {
-          "when": {
-            "PolMaster.PolicyType": {
-              "any": true
-            },
-            "PolStakes.StakerCodes.Unique": {
-              "in": [
-                "INS",
-                "SPS"
-              ]
-            }
-          },
-          "count": {
-            "min": 0,
-            "max": 1
-          },
-          "allowed": true,
-          "involved_fields": [
-            "PolMaster.PolicyType",
-            "PolStakes.StakerCodes.Additional",
             "PolStakes.StakerCodes.Unique"
           ]
         }

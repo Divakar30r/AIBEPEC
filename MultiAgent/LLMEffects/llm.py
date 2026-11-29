@@ -70,3 +70,130 @@ def parse_json(text: str) -> Any:
         return json.JSONDecoder().raw_decode(body[start:])[0]
     except json.JSONDecodeError:
         return json.loads(body[start:body.rfind("}") + 1])
+
+
+# --------------------------------------------------------------------------- tool calling (Agent2)
+class ToolsUnsupported(RuntimeError):
+    """The model / provider rejected a request that carries tools."""
+
+
+class EmptyReply(RuntimeError):
+    """The provider answered without any choice (an error payload, often a too-long conversation)."""
+
+
+def _why_empty(resp) -> str:
+    err = getattr(resp, "error", None) or (getattr(resp, "model_extra", None) or {}).get("error")
+    return str(err)[:300] if err else "no choices in the reply"
+
+
+def ask_tools(system: str, user: str, cfg: Settings, tools: list[dict], run_tool, max_rounds: int = 4):
+    """Chat with tools (OpenAI-compatible): the model may call tools; run_tool(name, args) -> dict answers each
+    call; repeat until a text reply or max_rounds. -> (text, calls) where calls = [{name, args, result}].
+    Raises ToolsUnsupported when the provider refuses tools."""
+    from openai import BadRequestError, UnprocessableEntityError
+    if not cfg.hf_token:
+        raise RuntimeError("HUGGINGFACEHUB_API_TOKEN is not set in LLMEffects/.env (see LLMEffects/.env.example)")
+    client = OpenAI(base_url=cfg.hf_base_url, api_key=cfg.hf_token)
+    messages: list[dict] = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    calls: list[dict] = []
+    extra = {"reasoning_effort": REASONING_EFFORT} if REASONING_EFFORT else {}
+    for rnd in range(max_rounds + 1):
+        last = rnd == max_rounds  # final round: no more tools, ask for the answer
+        for attempt in range(RETRIES + 1):
+            try:
+                resp = client.chat.completions.create(
+                    model=cfg.hf_model, messages=messages, temperature=cfg.hf_temperature,
+                    max_tokens=cfg.hf_max_new_tokens, **({} if last else {"tools": tools, "tool_choice": "auto"}), **extra)
+            except (BadRequestError, UnprocessableEntityError) as e:
+                raise ToolsUnsupported(f"{cfg.hf_model}: {e}") from e
+            except (RateLimitError, APIConnectionError, APITimeoutError, InternalServerError) as e:
+                if attempt == RETRIES:
+                    raise
+                time.sleep(_wait_for(e, attempt))
+                continue
+            if resp is not None and resp.choices:
+                break
+            if attempt == RETRIES:  # an answer without choices: the provider's error payload
+                raise EmptyReply(f"{cfg.hf_model} round {rnd + 1} ({len(calls)} tool call(s) so far): {_why_empty(resp)}")
+            wait = float(BACKOFF[min(attempt, len(BACKOFF) - 1)])
+            print(f"LLM reply had no choices ({_why_empty(resp)}); retry {attempt + 1}/{RETRIES} in {wait:.0f}s",
+                  file=sys.stderr)
+            time.sleep(wait)
+        msg = resp.choices[0].message
+        tcs = getattr(msg, "tool_calls", None) or []
+        if not tcs:
+            return msg.content or "", calls
+        messages.append({"role": "assistant", "content": msg.content or "",
+                         "tool_calls": [{"id": t.id, "type": "function",
+                                         "function": {"name": t.function.name, "arguments": t.function.arguments}}
+                                        for t in tcs]})
+        for t in tcs:
+            try:
+                args = json.loads(t.function.arguments or "{}")
+            except json.JSONDecodeError as e:
+                result = {"error": f"arguments are not JSON: {e}"}
+            else:
+                result = run_tool(t.function.name, args)
+            calls.append({"name": t.function.name, "args": t.function.arguments, "result": result})
+            messages.append({"role": "tool", "tool_call_id": t.id, "content": json.dumps(result, default=str)})
+    return "", calls
+
+
+SUPPORT_FILE = __import__("pathlib").Path(__file__).resolve().parent / "tool_support.json"
+
+
+def probe_tools(cfg: Settings) -> dict[str, Any]:
+    """Real check (not the model's own claim): one tool the model must call to answer. Saved to tool_support.json."""
+    import datetime as _dt
+    root = str(__import__("pathlib").Path(__file__).resolve().parents[1])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from Tools import toolkit
+    from Tools.OprDS import data
+    unit = {"PolMaster": {"PolicyNumber": "P1"}, "PolStakes": [
+        {"StakerName": "A", "StakerCodes.Unique": "INS"}, {"StakerName": "B", "StakerCodes.Unique": "INS"},
+        {"StakerName": "C", "StakerCodes.Unique": "SPS"}]}
+    tool = toolkit.schema(data.count_values)
+
+    def run(name, args):
+        with data.bind(unit):
+            return toolkit.call([data.count_values], name, args)
+    out = {"model": cfg.hf_model_id, "provider": cfg.hf_provider, "checked_at": _dt.datetime.now().isoformat(timespec="seconds")}
+    try:
+        text, calls = ask_tools("You answer briefly. Use the tools you are given.",
+                                "Do you support tool calling? Count the PolStakes records whose "
+                                "StakerCodes.Unique is INS - use the count_values tool, then answer with the number only.",
+                                cfg, [tool], run, max_rounds=2)
+        used = [c for c in calls if c["name"] == "count_values" and isinstance(c["result"], dict) and c["result"].get("count") == 2]
+        out["supported"] = bool(used) and "2" in text
+        out["detail"] = (f"called count_values {len(calls)}x; answer {text.strip()[:60]!r}" if calls
+                         else f"no tool call; answer {text.strip()[:80]!r}")
+    except ToolsUnsupported as e:
+        out["supported"], out["detail"] = False, f"tools rejected: {str(e)[:300]}"
+    except Exception as e:  # network / auth: unknown, not 'unsupported'
+        out["supported"], out["detail"] = None, f"{type(e).__name__}: {str(e)[:300]}"
+    SUPPORT_FILE.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    return out
+
+
+def tool_support(cfg: Settings) -> dict[str, Any]:
+    """The saved probe result for the CURRENT model/provider ({"supported": None} when not checked)."""
+    try:
+        s = json.loads(SUPPORT_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"supported": None, "detail": "not checked yet (Setup step 0)"}
+    if (s.get("model"), s.get("provider")) != (cfg.hf_model_id, cfg.hf_provider):
+        return {**s, "supported": None, "detail": f"checked for {s.get('model')}:{s.get('provider')} - needs re-check"}
+    return s
+
+
+if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--probe-tools", action="store_true", help="check whether Agent2's model can call tools")
+    if ap.parse_args().probe_tools:
+        from settings import load_settings
+        r = probe_tools(load_settings())
+        print(f"{r['model']}:{r['provider']} tool calling -> "
+              f"{'SUPPORTED' if r['supported'] else 'NOT SUPPORTED' if r['supported'] is False else 'UNKNOWN'} ({r['detail']})")
+        sys.exit(0 if r["supported"] else 1)

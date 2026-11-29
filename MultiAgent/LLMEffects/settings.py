@@ -21,6 +21,7 @@ class Settings:
     field_desc: Path
     runs_dir: Path
     session_log: bool = True  # config.json "session_log": one logs/session_*.json per LLM call
+    tool_batch_size: int = 3  # config.json: units per Agent2 call when tools are on (0 = all in one call)
     hf_token: str = os.getenv("HUGGINGFACEHUB_API_TOKEN", "")
     hf_model_id: str = os.getenv("HF_MODEL_ID", "deepseek-ai/DeepSeek-V4.1-Flash")
     hf_provider: str = os.getenv("HF_PROVIDER", "")
@@ -37,4 +38,5 @@ def load_settings(path: Path = HERE / "config.json") -> Settings:
     c = json.loads(path.read_text(encoding="utf-8"))
     p = {k: (HERE / v).resolve() for k, v in c["paths"].items()}
     return Settings(mask_fields=tuple(c.get("mask_fields", [])), max_rounds=int(c.get("max_rounds", 2)),
-                    session_log=bool(c.get("session_log", True)), **p)
+                    session_log=bool(c.get("session_log", True)),
+                    tool_batch_size=int(c.get("tool_batch_size", 3)), **p)

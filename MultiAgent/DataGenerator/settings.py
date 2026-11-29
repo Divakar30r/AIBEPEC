@@ -35,6 +35,7 @@ class Config:
     db_name: str = ""
     count_dump: Path | None = None
     llm_review: bool = True  # auto-run ../LLMEffects/review.py when units need review
+    rule_programs: Path | None = None  # approved derived links (Field order) change the generation order
 
     @property
     def parent(self) -> str:
@@ -82,4 +83,6 @@ def load_config(path: str | Path | None = None, per_key: dict[str, tuple[int, in
         faker=raw.get("faker", {}), db_name=db_name,
         count_dump=res(p["count_dump"]) if p.get("count_dump") else None,
         llm_review=bool(raw.get("llm_review", True)),
+        rule_programs=Path(os.environ["RULE_PROGRAMS_PATH"]) if os.environ.get("RULE_PROGRAMS_PATH")
+        else res(p["rule_programs"]) if p.get("rule_programs") else None,
     )

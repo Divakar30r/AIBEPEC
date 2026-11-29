@@ -1,10 +1,11 @@
 """LangGraph supervisor: routes between the agents by plain rules (no LLM call in the supervisor).
 
-    START -> route -> generate -> route -> repair -> route -> llm -> route -> await_human (END)
+    START -> route -> generate -> route -> repair -> route -> programs -> route -> llm -> route -> await_human (END)
                                                                       \\-> audit -> END  (round over)
 Routing (re-evaluated after every node, from the run file = persistent state):
   no run yet                                         -> generate   (Agent 1)
   halted units, repair not run in this pass          -> repair     (B, no LLM)
+  approved rule programs, not run in this pass       -> programs   (no LLM; all units)
   halted units, LLM on, units not yet seen by the LLM -> llm        (Agent 2)
   units still halted / in error                      -> await_human (Agent 3, END - the UI resumes the graph)
   all units completed, round not yet audited         -> audit      (A, report only)
@@ -29,6 +30,8 @@ import generator  # noqa: E402
 from settings import load_config  # noqa: E402
 
 from . import audit as audit_agent  # noqa: E402
+from . import programs_agent  # noqa: E402
+from Tools import programs as rule_programs  # noqa: E402
 from . import repair as repair_agent  # noqa: E402
 
 
@@ -38,6 +41,7 @@ class SVState(TypedDict, total=False):
     round: int
     done: list[str]        # nodes already run in this pass
     llm: bool              # whether the LLM agent may be called
+    programs: bool         # whether approved rule programs may run (default: yes, if any are approved)
     status: str
     overrides: dict[str, Any]
     per_key: dict[str, tuple[int, int]] | None
@@ -81,6 +85,8 @@ def route(state: SVState) -> str:
     halted = _halted(data)
     if halted and "repair" not in done:
         return "repair"
+    if state.get("programs", True) and "programs" not in done and rule_programs.approved_runnable():
+        return "programs"
     if halted and state.get("llm") and "llm" not in done and _unseen_by_llm(data):
         return "llm"
     if halted or any(u["status"] != "completed" for u in data["units"]):
@@ -116,6 +122,12 @@ def repair(state: SVState) -> SVState:
     return {"done": state.get("done", []) + ["repair"]}
 
 
+def programs(state: SVState) -> SVState:
+    stats = programs_agent.run_programs(state["run_path"], load_config())
+    _trace(state, "programs", programs_agent.summary(stats))
+    return {"done": state.get("done", []) + ["programs"]}
+
+
 def llm(state: SVState) -> SVState:
     path = state["run_path"]
     ids = _unseen_by_llm(_load(path))
@@ -130,7 +142,7 @@ def llm(state: SVState) -> SVState:
     _sv_update(path, llm_seen=seen)
     done_n = sum(1 for s in res.values() if s == "completed")
     _trace(state, "llm", err or f"{len(ids)} unit(s) reviewed; A) conversions completed {done_n}, "
-                                f"{len(ids) - done_n} still halted")
+                                f"{len(ids) - done_n} still halted (A conversions + B count decisions applied)")
     return {"done": state.get("done", []) + ["llm"]}
 
 
@@ -154,13 +166,13 @@ def audit(state: SVState) -> SVState:
 # --------------------------------------------------------------------------- graph
 def build():
     g = StateGraph(SVState)
-    targets = {"generate": "generate", "repair": "repair", "llm": "llm", "await_human": "await_human",
+    targets = {"generate": "generate", "repair": "repair", "programs": "programs", "llm": "llm", "await_human": "await_human",
                "audit": "audit", END: END}
-    for name, fn in (("generate", generate), ("repair", repair), ("llm", llm), ("await_human", await_human),
+    for name, fn in (("generate", generate), ("repair", repair), ("programs", programs), ("llm", llm), ("await_human", await_human),
                      ("audit", audit)):
         g.add_node(name, fn)
     g.add_conditional_edges(START, route, targets)
-    for name in ("generate", "repair", "llm", "audit"):
+    for name in ("generate", "repair", "programs", "llm", "audit"):
         g.add_conditional_edges(name, route, targets)
     g.add_edge("await_human", END)
     return g.compile()

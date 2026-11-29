@@ -1,4 +1,4 @@
-"""Review logic shared by the Streamlit app (app.py) and the React UI's API (../ReviewUI/backend) - no UI code.
+"""Review logic for the React UI's API (../ReviewUI/backend) - no UI code.
 
     rules_dump(cfg)                    registry_dump.json rules ({"Table.Field": {...}})
     allowed_for(rules, t, f, ctx)      the rule options for one row context (kind, spec, scoped)

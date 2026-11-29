@@ -1,0 +1,179 @@
+{
+  "programs": [
+    {
+      "id": "expiration-effective-plus-term",
+      "rule": "ExpirationDate is always EffectiveDate + Term",
+      "fields": [
+        "PolMaster.ExpirationDate",
+        "PolMaster.EffectiveDate",
+        "PolMaster.Term"
+      ],
+      "derives": {
+        "field": "PolMaster.ExpirationDate",
+        "from": [
+          "PolMaster.EffectiveDate",
+          "PolMaster.Term"
+        ],
+        "value": {
+          "fn": "date_difference",
+          "args": {
+            "date": {
+              "get": "PolMaster.EffectiveDate"
+            },
+            "period": {
+              "get": "PolMaster.Term"
+            }
+          }
+        }
+      },
+      "fix": null,
+      "status": "draft",
+      "context": "ExpirationDate is derived from EffectiveDate and Term. If it does not match, recompute it from EffectiveDate + Term; never set it directly."
+    },
+    {
+      "id": "at-least-one-active-staker-if-not-expired",
+      "rule": "At least one active staker if policy not expired",
+      "fields": [
+        "PolMaster.PolicyStatus",
+        "PolStakes.StakerStatus"
+      ],
+      "check": {
+        "op": "or",
+        "args": [
+          {
+            "op": "eq",
+            "args": [
+              {
+                "get": "PolMaster.PolicyStatus"
+              },
+              "Expired"
+            ]
+          },
+          {
+            "op": "gt",
+            "args": [
+              {
+                "fn": "count_values",
+                "args": {
+                  "field": "PolStakes.StakerStatus",
+                  "value": "Active"
+                }
+              },
+              0
+            ]
+          }
+        ]
+      },
+      "fix": null,
+      "status": "draft",
+      "context": "If the policy is not Expired, there must be at least one PolStakes record with StakerStatus = Active. Use count_values on PolStakes.StakerStatus with value Active; if zero, a human must decide which staker to activate or whether to expire the policy."
+    },
+    {
+      "id": "ins-staker-count",
+      "rule": "Exactly one INS stakeholder per policy",
+      "fields": [
+        "PolStakes.StakerCodes.Unique"
+      ],
+      "check": {
+        "op": "eq",
+        "args": [
+          {
+            "fn": "count_values",
+            "args": {
+              "field": "PolStakes.StakerCodes.Unique",
+              "value": "INS"
+            }
+          },
+          1
+        ]
+      },
+      "fix": null,
+      "status": "draft",
+      "context": "Every policy must have exactly one stakeholder with StakerCodes.Unique = INS. Use count_values on PolStakes.StakerCodes.Unique with value INS. If count is 0, a human must add the INS record; if >1, a human must remove the surplus INS record (delete_records on PolStakes where StakerCodes.Unique = INS)."
+    },
+    {
+      "id": "sps-staker-count",
+      "rule": "At most one SPS stakeholder; not allowed for DI or TL policies",
+      "fields": [
+        "PolMaster.PolicyType",
+        "PolStakes.StakerCodes.Unique"
+      ],
+      "check": {
+        "op": "or",
+        "args": [
+          {
+            "op": "in",
+            "args": [
+              {
+                "get": "PolMaster.PolicyType"
+              },
+              [
+                "AC",
+                "CI",
+                "CI-CANCER"
+              ]
+            ]
+          },
+          {
+            "op": "eq",
+            "args": [
+              {
+                "fn": "count_values",
+                "args": {
+                  "field": "PolStakes.StakerCodes.Unique",
+                  "value": "SPS"
+                }
+              },
+              0
+            ]
+          }
+        ]
+      },
+      "fix": null,
+      "status": "draft",
+      "context": "SPS stakeholders are allowed only for PolicyType AC, CI or CI-CANCER, and at most one. For DI or TL there must be none. Use count_values on PolStakes.StakerCodes.Unique with value SPS; if the policy type forbids SPS or count >1, a human must remove the surplus SPS record (delete_records on PolStakes where StakerCodes.Unique = SPS)."
+    },
+    {
+      "id": "ch-staker-count",
+      "rule": "At most two CH stakeholders; not allowed for DI or TL policies",
+      "fields": [
+        "PolMaster.PolicyType",
+        "PolStakes.StakerCodes.Unique"
+      ],
+      "check": {
+        "op": "or",
+        "args": [
+          {
+            "op": "in",
+            "args": [
+              {
+                "get": "PolMaster.PolicyType"
+              },
+              [
+                "AC",
+                "CI",
+                "CI-CANCER"
+              ]
+            ]
+          },
+          {
+            "op": "eq",
+            "args": [
+              {
+                "fn": "count_values",
+                "args": {
+                  "field": "PolStakes.StakerCodes.Unique",
+                  "value": "CH"
+                }
+              },
+              0
+            ]
+          }
+        ]
+      },
+      "fix": null,
+      "status": "draft",
+      "context": "CH stakeholders are allowed only for PolicyType AC, CI or CI-CANCER, and at most two. For DI or TL there must be none. Use count_values on PolStakes.StakerCodes.Unique with value CH; if the policy type forbids CH or count >2, a human must remove the surplus CH records (delete_records on PolStakes where StakerCodes.Unique = CH)."
+    }
+  ]
+}

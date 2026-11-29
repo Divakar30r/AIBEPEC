@@ -1,0 +1,7 @@
+{
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+  "provider": "featherless-ai",
+  "checked_at": "2026-11-29T16:27:26",
+  "supported": true,
+  "detail": "called count_values 1x; answer '2'"
+}

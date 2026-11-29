@@ -69,9 +69,24 @@ FIELD DESCRIPTIONS:
 FORBIDDEN CONVERSIONS (rejected by the user - never propose these; "table.field: current -> value"):
 {blocked}
 
-UNITS (draft = populated fields only; violations = what failed validation):
+{context}UNITS (draft = populated fields only; violations = what failed validation):
 {units}
 {feedback}"""
+
+CONTEXT = """CONTEXT FROM THE REVIEWER (rules the user asked you to apply; check every unit against them -
+violations go into A/B/C as usual, and say "context <id>" in the reason):
+{items}
+{how}
+
+"""
+
+CONTEXT_TOOLS = """You may call the tools to check a unit exactly (always pass its unit_id). delete_records
+removes the matching related records from that unit's working copy (later counts see it; never the parent or every
+record) and they are deleted from the run after the app screens them. You need not repeat them in count_decisions;
+if you do list "__delete__" decisions for a table, your list is used for that table instead."""
+
+CONTEXT_FACTS = """The app already evaluated the rules that have a check (no tools are available):
+{facts}"""
 
 FEEDBACK = """
 PREVIOUS ROUND: your earlier answers (applied) still left these problems. Revise ONLY the listed units,

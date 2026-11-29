@@ -24,8 +24,8 @@ from typing import Any
 
 from faker import Faker
 
-from count_rules import check_counts
-from schema import Branch, Node, Plan, build_plan
+from count_rules import check_draft_counts
+from schema import Branch, Node, Plan, build_plan, split_ref
 from settings import Config, load_config
 import formats
 import weights as fb_weights
@@ -47,6 +47,7 @@ class Unit:
     levels_done: int = 0
     violations: list[dict[str, Any]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    blocked: list[str] = field(default_factory=list)  # 'Table.Field' not filled: a field it depends on is wrong
 
 
 # --------------------------------------------------------------------------- #
@@ -103,8 +104,12 @@ def key_fields(cfg: Config) -> set[str]:
 
 def check_all(registry, cfg: Config, plan: Plan, draft: Draft, levels_done: int) -> list[dict[str, Any]]:
     """Field rules (registry) + count rules (count_dump), each only once its inputs were attempted."""
-    attempted = plan.attempted(levels_done, key_fields(cfg))
-    return validate(registry, cfg, draft, plan, attempted) + check_counts(plan.count_rules, draft, attempted)
+    return check_filled(registry, cfg, plan, draft, plan.attempted(levels_done, key_fields(cfg)))
+
+
+def check_filled(registry, cfg: Config, plan: Plan, draft: Draft, attempted: set[str]) -> list[dict[str, Any]]:
+    """check_all for an explicit set of attempted 'Table.Field' (generation per branch)."""
+    return validate(registry, cfg, draft, plan, attempted) + check_draft_counts(plan.count_rules, draft, attempted)
 
 
 def validate(registry, cfg: Config, draft: Draft, plan: Plan | None = None,
@@ -147,9 +152,13 @@ def new_key(rng: random.Random, cfg: Config, used: set[str]) -> str:
 
 def _advance(unit: Unit, start_lvl: int, cfg: Config, plan: Plan, registry, xlsource: list[dict[str, Any]],
              rng: random.Random, fake: Faker, weights: "fb_weights.Weights | None" = None,
-             keep: set[tuple] | None = None) -> Unit:
-    """Validate-then-fill each level from start_lvl; halts the unit on the first violation.
-    keep: (table, record or None, field) cells the reviewer set - never regenerated (still validated)."""
+             keep: set[tuple] | None = None, only: set[tuple] | None = None) -> Unit:
+    """Fill the fields level by level from start_lvl, PER BRANCH: before each level the filled fields are
+    validated, and a field is held back (blocked) only when a field it depends on (directly or indirectly)
+    has a violation or is itself blocked - every other field carries on. The unit halts (needs_review) at the
+    end if anything is wrong or blocked; halted_before_level = the lowest level with a wrong or blocked field.
+    keep: (table, record or None, field) cells the reviewer set - never regenerated (still validated).
+    only: (table, field) nodes to (re)generate (re-run of a per-branch halt); None = every node from start_lvl."""
     parent, draft = cfg.parent, unit.draft
     dbf = load_db_formats(cfg)  # target -> DB-type format; every value is stored in it
     source_row: dict[tuple[str, int], dict[str, Any]] = {}  # one XLSource row per record keeps name/age coherent
@@ -158,22 +167,42 @@ def _advance(unit: Unit, start_lvl: int, cfg: Config, plan: Plan, registry, xlso
     def records(table: str) -> list[tuple[int | None, dict[str, Any]]]:
         return [(None, draft[table])] if table == parent else list(enumerate(draft[table]))
 
+    all_nodes = [n for lv in plan.levels for n in lv]
+    if only is None:  # fresh run / old-style re-run: everything below start_lvl is done, the rest is (re)generated
+        todo = {n for lv in plan.levels[start_lvl:] for n in lv}
+    else:
+        todo = set(only)
+    attempted = key_fields(cfg) | {f"{t}.{f}" for t, f in all_nodes if (t, f) not in todo}
+    blocked: set[tuple] = set()
     try:
         for lvl in range(start_lvl, len(plan.levels)):
-            nodes = plan.levels[lvl]
-            if lvl > 0:
-                unit.violations = check_all(registry, cfg, plan, draft, lvl)
-                if unit.violations:
-                    unit.status, unit.halted_before_level = "needs_review", lvl
-                    return unit
+            nodes = [n for n in plan.levels[lvl] if n in todo]
+            if not nodes:
+                continue
+            wrong = {(v["table"], v["field"]) for v in check_filled(registry, cfg, plan, draft, attempted)}
+            filled_now = []
             for table, fld in nodes:
                 target = f"{table}.{fld}"
+                if plan.ancestors((table, fld)) & (wrong | blocked):
+                    blocked.add((table, fld))  # its branch is wrong: wait for the fix, siblings carry on
+                    continue
+                attempted.add(target)
+                filled_now.append((table, fld))
                 for idx, rec in records(table):
                     if keep and (table, idx, fld) in keep:
                         continue  # the reviewer's value stays; the rules still check it
                     ctx = {parent: draft[parent], table: rec}
                     src = source_row.setdefault((table, idx or 0), rng.choice(xlsource) if xlsource else {})
-                    if target in src:                                               # B) CSV
+                    formula = ((plan.derived or {}).get((table, fld)) or {}).get("value")
+                    if formula is not None:                                         # derived (approved link)
+                        val, why = derived_value(formula, draft, parent, table, rec)
+                        if why:
+                            unit.notes.append(f"{target}: formula failed ({why}) - left blank")
+                            continue
+                        rec[fld] = formats.convert(val, dbf.get(target))
+                        if idx in (None, 0):
+                            unit.notes.append(f"{target}: computed from {', '.join(f'{a}.{b}' for a, b in plan.derived[(table, fld)]['from'])} (approved Field-order link)")
+                    elif target in src:                                             # B) CSV
                         rec[fld] = src[target]
                         if weights:  # user-weighted LLM value pairs from earlier runs (no LLM call)
                             rec[fld], note = weights.remap(table, fld, rec[fld], rng)
@@ -190,7 +219,7 @@ def _advance(unit: Unit, start_lvl: int, cfg: Config, plan: Plan, registry, xlso
                         rec[fld] = formats.convert(faker_value(cfg.faker.get(target, cfg.faker_default), fake, rng),
                                                    dbf.get(target))
             if weights:  # user-weighted LLM count pairs: steer how many related records carry each value
-                for table, fld in nodes:
+                for table, fld in filled_now:
                     if table == parent:
                         continue
 
@@ -198,14 +227,38 @@ def _advance(unit: Unit, start_lvl: int, cfg: Config, plan: Plan, registry, xlso
                         bs = applicable(plan.rules.get((table, fld), ()), {parent: draft[parent], table: rec})
                         return [x for b in bs if b.constraint == "ListStr" for x in b.allowed]
                     unit.notes += weights.adjust_counts(draft, parent, table, fld, opts, rng, draws)
-            unit.levels_done = lvl + 1
-        unit.violations = check_all(registry, cfg, plan, draft, len(plan.levels))  # final check after the last level
-        unit.status = "needs_review" if unit.violations else "completed"
-        unit.halted_before_level = len(plan.levels) if unit.violations else None
+        unit.violations = check_filled(registry, cfg, plan, draft, attempted)  # final check of everything filled
+        unit.blocked = sorted(f"{t}.{f}" for t, f in blocked)
+        wrong_now = {(v["table"], v["field"]) for v in unit.violations}
+        stuck = wrong_now | blocked
+        # same meaning as before: the level generation stopped at = one level AFTER a wrong field (its checks
+        # ran), or the level of a held-back field - repair / check_all(halted level) rely on it
+        levels = ([min(plan.level_of(n) + 1, len(plan.levels)) for n in wrong_now if n in all_nodes]
+                  + [plan.level_of(n) for n in blocked]) or ([len(plan.levels)] if stuck else [])
+        unit.status = "needs_review" if stuck else "completed"
+        unit.halted_before_level = min(levels) if stuck else None
+        unit.levels_done = min(levels) if stuck else len(plan.levels)
+        if blocked:
+            unit.notes.append(f"held back (a field they depend on is wrong): {', '.join(unit.blocked)}")
     except Exception as e:  # keep other units running
         unit.status = "error"
         unit.notes.append(f"{type(e).__name__}: {e}")
     return unit
+
+
+def derived_value(formula: Any, draft: Draft, parent: str, table: str, rec: dict[str, Any]) -> tuple[Any, str | None]:
+    """(value, None) or (None, reason): an approved derived link's formula, run by the rule-program interpreter
+    (Tools/steps.py). For a related-table field the record is seen as the only row of its table."""
+    root = str(Path(__file__).resolve().parent.parent)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from Tools import steps  # lazy: only when a formula exists
+    view = dict(draft) if table == parent else {**draft, table: [rec]}
+    try:
+        val = steps.evaluate(formula, view)
+    except steps.StepError as e:
+        return None, str(e)
+    return (None, "no value") if val in (None, "") else (val, None)
 
 
 def _rngs(cfg: Config, seed: int | None, unit_id: int, attempt: int = 0) -> tuple[random.Random, Faker]:
@@ -264,15 +317,23 @@ def rerun_unit(u: dict[str, Any], fixes: list[dict[str, Any]], cfg: Config, plan
             removed.append(f"{table} now has {len(draft[table])} record(s), below configured min {lo}")
     attempt = int(u.get("attempts", 0)) + 1
     start = int(u["halted_before_level"])
+    only = None
+    if "blocked" in u:  # per-branch halt: keep the unrelated fields already filled
+        fixed = {(f["table"], f["field"]) for f in fixes}
+        changed_tables = {t for t in (deletions or {})}
+        only = ({split_ref(b) for b in u.get("blocked") or []} | plan.descendants(fixed)
+                | {n for n in plan.descendants({n for lv in plan.levels for n in lv if n[0] in changed_tables})})
+        start = min([plan.level_of(n) for n in only] + [start])
     unit = Unit(u["unit_id"], u["key"], draft, levels_done=start, notes=list(u["notes"]))
     unit.notes.append(f"re-run #{attempt} from level {start}; corrections: " +
                       (", ".join(f"{f['table']}.{f['field']}={f['value']!r}" for f in fixes) or "none") +
                       ("; deleted " + "; ".join(removed) if removed else ""))
     rng, fake = _rngs(cfg, seed, unit.unit_id, attempt)
-    unit = _advance(unit, start, cfg, plan, registry, xlsource, rng, fake, keep=keep)
+    unit = _advance(unit, start, cfg, plan, registry, xlsource, rng, fake, keep=keep, only=only)
     return {"unit_id": unit.unit_id, "key": unit.key, "status": unit.status,
             "halted_before_level": unit.halted_before_level, "levels_done": unit.levels_done,
-            "violations": unit.violations, "notes": unit.notes, "draft": unit.draft, "attempts": attempt}
+            "violations": unit.violations, "notes": unit.notes, "draft": unit.draft, "attempts": attempt,
+            "blocked": unit.blocked}
 
 
 def delete_unit_in_file(run_path: Path | str, unit_id: int) -> None:
@@ -306,19 +367,32 @@ def _record_change(changes: list[dict[str, Any]], new: dict[str, Any]) -> None:
 
 
 def _rerun_once(path: Path, unit_id: int, fixes: list[dict[str, Any]], cfg: Config,
-                deletions: dict[str, list[int]] | None = None, by_llm: bool = False) -> dict[str, Any]:
-    """Apply fixes/deletions, re-run one unit from its halted level, write it back. No LLM call."""
+                deletions: dict[str, list[int]] | None = None, by_llm: bool = False,
+                author: str | None = None) -> dict[str, Any]:
+    """Apply fixes/deletions, re-run one unit from its halted level, write it back. No LLM call.
+    author="program": the fixes came from approved rule programs (kept in program_applied)."""
     data = json.loads(path.read_text(encoding="utf-8"))
     idx = next(i for i, u in enumerate(data["units"]) if u["unit_id"] == unit_id)
     old = data["units"][idx]
     applied = list(old.get("llm_applied", []))
     by_user = list(old.get("user_applied", []))
+    before_llm = old.get("before_llm")
+    if by_llm and before_llm is None:
+        before_llm = json.loads(json.dumps(old["draft"]))  # the unit just before the LLM's first change
+    llm_deleted = list(old.get("llm_deleted", []))
+    if by_llm:
+        for t, idxs in (deletions or {}).items():
+            for i in sorted(set(idxs)):
+                if isinstance(old["draft"].get(t), list) and 0 <= i < len(old["draft"][t]):
+                    llm_deleted.append({"table": t, "record": i, "values": old["draft"][t][i],
+                                        "attempt": int(old.get("attempts", 0)) + 1})
+    by_prog = list(old.get("program_applied", []))
     # remember who changed what (LLM: shown + editable in the UI; both feed LLMfeedback.json once the run is done)
     dbf = load_db_formats(cfg)
     for f in fixes:
         rec = old["draft"][f["table"]] if f["record"] is None else old["draft"][f["table"]][f["record"]]
         stored = formats.convert(f["value"], dbf.get(f"{f['table']}.{f['field']}"))  # as rerun_unit stores it
-        _record_change(applied if by_llm else by_user, {
+        _record_change(by_prog if author == "program" else applied if by_llm else by_user, {
             **{k: f[k] for k in ("table", "record", "field")}, "from": rec.get(f["field"]), "to": stored,
             "level": old["halted_before_level"], "attempt": int(old.get("attempts", 0)) + 1})
     # snapshot of this halt's count errors (with the parent row as it was) - the "problem" side of count pairs
@@ -329,7 +403,8 @@ def _rerun_once(path: Path, unit_id: int, fixes: list[dict[str, Any]], cfg: Conf
                       "parent": dict(old["draft"][cfg.parent]), "count_violations": count_v})
     plan, registry = build_plan(cfg), load_rules()
     new = rerun_unit(old, fixes, cfg, plan, registry, load_xlsource(cfg, random.Random()), deletions=deletions)
-    for k, v in (("llm_applied", applied), ("user_applied", by_user), ("halts", halts)):
+    for k, v in (("llm_applied", applied), ("user_applied", by_user), ("program_applied", by_prog), ("halts", halts),
+                 ("before_llm", before_llm), ("llm_deleted", llm_deleted)):
         if v:
             new[k] = v
     data["units"][idx] = new
@@ -342,9 +417,9 @@ def _unit(path: Path, unit_id: int) -> dict[str, Any]:
 
 
 def _llm_cycle(path: Path, unit_id: int, cfg: Config, reviewed: bool = False) -> dict[str, Any]:
-    """Level by level: LLM review -> auto-apply its A) conversions -> resume, until the unit completes,
-    the LLM has no (new) conversion, or one pass per level was used. The final halt is always reviewed,
-    so its B/C proposals are available in the UI."""
+    """Level by level: LLM review -> auto-apply its A) conversions + B) count decisions -> resume, until the
+    unit completes, the LLM has nothing new, or one pass per level was used. The final halt is always reviewed,
+    so its C) suggestions are available in the UI."""
     levels = len(json.loads(path.read_text(encoding="utf-8")).get("levels", [])) or 1
     u = _unit(path, unit_id)
     for _ in range(levels + 1):
@@ -355,12 +430,13 @@ def _llm_cycle(path: Path, unit_id: int, cfg: Config, reviewed: bool = False) ->
         reviewed = False
         rec = lambda f: u["draft"][f["table"]] if f["record"] is None else u["draft"][f["table"]][f["record"]]  # noqa: E731
         try:
-            fixes = [f for f in llm_conversions(path, u) if rec(f).get(f["field"]) != f["value"]]
+            b_fixes, dels = llm_count_decisions(path, u)
+            fixes = [f for f in llm_conversions(path, u) + b_fixes if rec(f).get(f["field"]) != f["value"]]
         except (KeyError, IndexError, TypeError):
-            fixes = []
-        if not fixes:
-            return u  # nothing new to convert: leave for manual review
-        u = _rerun_once(path, unit_id, fixes, cfg, by_llm=True)
+            fixes, dels = [], {}
+        if not fixes and not dels:
+            return u  # nothing new from the LLM: leave for manual review
+        u = _rerun_once(path, unit_id, fixes, cfg, deletions=dels or None, by_llm=True)
     if u["status"] == "needs_review":
         llm_review(path, [unit_id], trigger="rerun")
     return u
@@ -436,10 +512,36 @@ def llm_conversions(run_path: Path | str, unit: dict[str, Any]) -> list[dict[str
             for c in rv.get("conversions") or [] if c.get("to") not in (None, "")]
 
 
+def llm_count_decisions(run_path: Path | str, unit: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, list[int]]]:
+    """The LLM's B) count decisions for this unit's current attempt: (value fixes, deletions {table: [records]}).
+    Not used when the review reported conflicts; a table is never emptied."""
+    path = Path(run_path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    rv_path = path.parent / f"llm_review_{data['run_id']}.json"
+    if not rv_path.exists():
+        return [], {}
+    rv = next((r for r in json.loads(rv_path.read_text(encoding="utf-8"))["units"]
+               if r["unit_id"] == unit["unit_id"]), None)
+    if not rv or rv.get("attempts", 0) != unit.get("attempts", 0) or rv.get("conflicts"):
+        return [], {}
+    fixes, dels = [], {}
+    for c in rv.get("count_decisions") or []:
+        t, r = c.get("table"), c.get("record")
+        if c.get("field") == "__delete__":
+            if isinstance(r, int) and isinstance(unit["draft"].get(t), list) and 0 <= r < len(unit["draft"][t]):
+                dels.setdefault(t, set()).add(r)
+        elif c.get("to") not in (None, "") and c.get("field"):
+            fixes.append({"table": t, "record": r, "field": c["field"], "value": c["to"]})
+    dels = {t: sorted(rs) for t, rs in dels.items() if len(rs) < len(unit["draft"][t])}  # keep at least one record
+    gone = {(t, r) for t, rs in dels.items() for r in rs}
+    return [f for f in fixes if (f["table"], f["record"]) not in gone], dels
+
+
 def apply_llm_conversions(run_path: Path | str, unit_ids: list[int] | None = None,
                           cfg: Config | None = None) -> dict[int, str]:
-    """For each halted unit with a current review: auto-apply A) conversions and resume, level by level
-    (see _llm_cycle). B) count decisions and C) suggestions are never applied. Returns {unit_id: status}."""
+    """For each halted unit with a current review: auto-apply A) conversions and B) count decisions (value
+    changes + deletions) and resume, level by level (see _llm_cycle). C) suggestions are never applied.
+    Returns {unit_id: status}."""
     cfg = cfg or load_config()
     path = Path(run_path)
     ids = [u["unit_id"] for u in json.loads(path.read_text(encoding="utf-8"))["units"]
@@ -489,6 +591,7 @@ def run(cfg: Config) -> Path:
         "per_key": {t: [c["min_per_key"], c["max_per_key"]] for t, c in cfg.children.items()},
         "units": [{"unit_id": u.unit_id, "key": u.key, "status": u.status,
                    "halted_before_level": u.halted_before_level, "levels_done": u.levels_done,
+                   "blocked": u.blocked,
                    "violations": u.violations, "notes": u.notes, "draft": u.draft} for u in units],
     }
     cfg.output_dir.mkdir(parents=True, exist_ok=True)

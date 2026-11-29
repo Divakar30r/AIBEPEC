@@ -37,7 +37,7 @@ export default function SupervisorTab({ run }: { run: Run }) {
   return (
     <Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Agents: generate (Agent 1, rules) → repair (swaps related sets between halted units, no LLM) → llm (Agent 2) →
+        Agents: generate (Agent 1, rules) → repair (swaps related sets between halted units, no LLM) → programs (approved rule programs, no LLM) → llm (Agent 2) →
         await_human (Agent 3, this UI) → audit (once every unit is completed). Round {sv.round ?? '-'}, status {sv.status ?? '-'}.
       </Typography>
       <Typography variant="h6">Agent trace</Typography>

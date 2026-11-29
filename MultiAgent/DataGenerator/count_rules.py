@@ -41,7 +41,9 @@ def _cond_text(when: dict[str, Any]) -> str:
     return ", ".join(f"{k} {'any' if c.get('any') else 'in ' + str(c['in'])}" for k, c in when.items()) or "always"
 
 
-def check_counts(dump: dict[str, Any] | None, draft: Draft, attempted: set[str]) -> list[dict[str, Any]]:
+def check_draft_counts(dump: dict[str, Any] | None, draft: Draft, attempted: set[str]) -> list[dict[str, Any]]:
+    """ These are the count rules that apply at draft level, decoding the rules from count_dump.json(PolRefCount) from DAGRegistry.
+    Each rule is checked only once every field in its involved_fields has been attempted (its level has been generated), and a condition on a blank value never matches. """
     if not dump:
         return []
     out: list[dict[str, Any]] = []

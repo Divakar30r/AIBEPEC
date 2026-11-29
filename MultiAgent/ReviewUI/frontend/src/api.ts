@@ -72,6 +72,9 @@ export interface Unit {
   draft: Record<string, Row | Row[]>
   llm_applied?: Row[]
   user_applied?: Row[]
+  program_applied?: Row[] // fixes from approved rule programs (Setup tab)
+  before_llm?: Record<string, Row | Row[]> // the unit just before the LLM's first change (Before LLM view)
+  llm_deleted?: { table: string; record: number; values: Row; attempt: number }[] // records Agent2's B) deleted
   llm_review: Row | null
   edit: { cells: EditCell[]; delete: Record<string, number[]> } | null
 }

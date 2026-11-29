@@ -1,6 +1,6 @@
 # ReviewUI - React review UI
 
-A React review UI for DataGenerator runs. It replaces the Streamlit tables, and Streamlit (`DataGenerator/app.py`) still works alongside it.
+A React review UI for DataGenerator runs. It replaced the earlier Streamlit app.
 
 - `backend/` is a thin FastAPI layer over DataGenerator, Supervisor and LLMEffects. It has no business logic of its own, and the shared review logic lives in `DataGenerator/review_logic.py`.
 - `frontend/` is Vite + React + TypeScript. Every table is one component, `src/EditableGrid.tsx`, built on Material React Table. It provides:

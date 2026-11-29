@@ -8,6 +8,7 @@ import { api, type Config, type Run, type RunSummary } from './api'
 import ReviewTab from './ReviewTab'
 import FeedbackTab from './FeedbackTab'
 import SupervisorTab from './SupervisorTab'
+import SetupTab from './SetupTab'
 
 const SIDE = 300
 
@@ -117,10 +118,12 @@ export default function App() {
         <Tabs value={tab} onChange={(_, t) => setTab(t)} sx={{ mb: 2 }}>
           <Tab value="review" label="Review" />
           <Tab value="feedback" label="LLM feedback" />
+          <Tab value="setup" label="Setup" />
           <Tab value="supervisor" label={`Supervisor${run?.audit ? ` (audit: ${Object.values(run.audit.summary).reduce((n, s) => n + s.violations, 0)})` : ''}`} />
         </Tabs>
         {tab === 'feedback' && cfg && <FeedbackTab cfg={cfg} notify={notify} />}
-        {tab !== 'feedback' && !run && (
+        {tab === 'setup' && <SetupTab runs={runs} notify={notify} />}
+        {tab !== 'feedback' && tab !== 'setup' && !run && (
           <Alert severity="info">{runs.length ? 'Loading the run...' : "No runs yet. Fill in the related tables and press 'Execute'."}</Alert>
         )}
         {tab === 'review' && run && cfg && <ReviewTab run={run} cfg={cfg} busy={busy} notify={notify} reload={reload} />}

@@ -207,9 +207,10 @@ function UnitBody({ u, run, cfg, busy, notify, reload, onDirty, onGone }: Ctx & 
   })
   const delList = Object.fromEntries(Object.entries(dels).filter(([, v]) => v.length))
   const ready = fixList.length > 0 || Object.keys(delList).length > 0
-  const pendingA = (rv?.conversions ?? []).filter((c: Row) => {
+  const pendingA = [...(rv?.conversions ?? []), ...(rv?.count_decisions ?? [])].filter((c: Row) => {
     const t = u.draft[c.table]
     const row = Array.isArray(t) ? t[c.record] : t
+    if (c.field === '__delete__') return !!row && (u.attempts ?? 0) === (rv?.attempts ?? 0) // B) delete not applied yet
     return row && c.field in row && show(row[c.field]) !== show(c.to)
   })
 
@@ -244,7 +245,7 @@ function UnitBody({ u, run, cfg, busy, notify, reload, onDirty, onGone }: Ctx & 
             <ToggleButton value="after">After LLM</ToggleButton>
           </ToggleButtonGroup>
           <Typography variant="caption" color="text.secondary">
-            {view === 'before' ? 'Values before the LLM converted them (blue = cells the LLM changed or proposes). Read-only.'
+            {view === 'before' ? `The unit before the LLM changed it (blue = cells the LLM changed or proposes${u.llm_deleted?.length ? ', struck = records the LLM deleted' : ''}). Read-only.`
               : 'Now, with the LLM proposals: red = flagged · blue = LLM converted / proposed · yellow = your edit · struck = to delete'}
           </Typography>
           <Box flexGrow={1} />
@@ -258,8 +259,10 @@ function UnitBody({ u, run, cfg, busy, notify, reload, onDirty, onGone }: Ctx & 
           )}
         </Stack>
         {Object.entries(u.draft).map(([table, data]) => (
-          <UnitTable key={table} table={table} data={data} cfg={cfg} fixes={fixes} dels={dels[table] ?? []} bad={bad}
+          <UnitTable key={table} table={table} data={view === 'before' && u.before_llm?.[table] ? u.before_llm[table] : data}
+            cfg={cfg} fixes={fixes} dels={dels[table] ?? []} bad={bad}
             view={view} llmApplied={llmApplied} llmProposed={llmProposed} onOpt={onOpt(table)}
+            llmDeleted={new Set((u.llm_deleted ?? []).filter((d) => d.table === table).map((d) => d.record))}
             onEditRow={(rec) => setEditing({ table, rec })} editable={halted} />
         ))}
         {editing && (
@@ -278,13 +281,14 @@ function UnitBody({ u, run, cfg, busy, notify, reload, onDirty, onGone }: Ctx & 
               {rv.conflicts?.length ? ` · conflicts: ${rv.conflicts.join('; ')}` : ''}</Typography>
             {pendingA.length > 0 && halted && (
               <Stack direction="row" spacing={1} alignItems="center" sx={{ my: 1 }}>
-                <Typography variant="body2">A) not applied yet: {pendingA.map((c: Row) => `${c.table}.${c.field}=${show(c.to)}`).join(', ')}</Typography>
-                <Button variant="outlined" onClick={applyA}>Apply LLM conversions (A) & re-run</Button>
+                <Typography variant="body2">LLM changes not applied yet: {pendingA.map((c: Row) => c.field === '__delete__'
+                  ? `delete ${c.table}[${c.record}]` : `${c.table}.${c.field}=${show(c.to)}`).join(', ')}</Typography>
+                <Button variant="outlined" onClick={applyA}>Apply LLM changes (A + B) & re-run</Button>
               </Stack>
             )}
             {(['count_decisions', 'suggestions'] as const).filter((k) => rv[k]?.length).map((k) => (
               <Box key={k} sx={{ mt: 1 }}>
-                <Typography variant="caption">{k === 'count_decisions' ? 'B) Count decisions' : 'C) Suggestions (prefilled above)'}</Typography>
+                <Typography variant="caption">{k === 'count_decisions' ? 'B) Count decisions (applied automatically with A, unless the review had conflicts)' : 'C) Suggestions (prefilled above)'}</Typography>
                 <EditableGrid rows={rv[k].map((r: Row, i: number) => ({ ...r, _i: i }))} getId={(r) => String(r._i)}
                   columns={Object.keys(rv[k][0]).map((f) => ({ key: f, header: f, filter: 'none' as const }))} groupBy={false} compact />
               </Box>
@@ -316,9 +320,9 @@ function UnitBody({ u, run, cfg, busy, notify, reload, onDirty, onGone }: Ctx & 
   )
 }
 
-function UnitTable({ table, data, cfg, fixes, dels, bad, view, llmApplied, llmProposed, onOpt, onEditRow, editable }: {
+function UnitTable({ table, data, cfg, fixes, dels, bad, view, llmApplied, llmProposed, llmDeleted, onOpt, onEditRow, editable }: {
   table: string; data: Row | Row[]; cfg: Config; fixes: Record<string, unknown>; dels: number[]; bad: Set<string>
-  view: 'before' | 'after'; llmApplied: Map<string, unknown>; llmProposed: Map<string, unknown>
+  view: 'before' | 'after'; llmApplied: Map<string, unknown>; llmProposed: Map<string, unknown>; llmDeleted: Set<number>
   onOpt: (id: string, key: string, value: unknown) => void; onEditRow: (rec: number | null) => void; editable: boolean
 }) {
   const isChild = Array.isArray(data)
@@ -326,7 +330,9 @@ function UnitTable({ table, data, cfg, fixes, dels, bad, view, llmApplied, llmPr
   const after = view === 'after'
   const rows = (isChild ? (data as Row[]) : [data as Row]).map((r, i) => {
     const rec = isChild ? i : null
-    const out: Row = { ...r, _id: isChild ? String(i) : 'p', _rec: rec, _opt: isChild && dels.includes(i) ? DELETE : null }
+    const gone = !after && isChild && llmDeleted.has(i) // Before view: a record the LLM deleted later
+    const out: Row = { ...r, _id: isChild ? String(i) : 'p', _rec: gone ? `${i} (deleted by LLM)` : rec, _gone: gone,
+      _opt: isChild && dels.includes(i) ? DELETE : null }
     fields.forEach((f) => {
       const k = ck(table, rec, f)
       if (after && k in fixes) out[f] = fixes[k] // pending: LLM proposals + your saved edits
@@ -336,7 +342,7 @@ function UnitTable({ table, data, cfg, fixes, dels, bad, view, llmApplied, llmPr
   })
   const columns: GridCol[] = [
     ...(isChild ? [
-      { key: '_rec', header: '#', size: 50, filter: 'none' as const, group: false },
+      { key: '_rec', header: '#', size: 50, filter: 'none' as const, group: false, tone: (r: Row) => (r._gone ? 'muted' as const : undefined) },
       ...(editable && after ? [{ key: '_opt', header: 'Options', size: 120, spec: () => ({ editor: 'choice' as const, options: [DELETE] }) }] : []),
     ] : []),
     ...fields.map((f): GridCol => ({
@@ -344,7 +350,7 @@ function UnitTable({ table, data, cfg, fixes, dels, bad, view, llmApplied, llmPr
       tone: (r) => {
         const k = ck(table, r._rec, f)
         const llm = llmApplied.has(k) || llmProposed.has(k)
-        if (!after) return llm ? 'llm' : undefined
+        if (!after) return r._gone ? 'muted' : llm ? 'llm' : undefined
         if (r._opt === DELETE) return 'muted'
         if (k in fixes) return llmProposed.has(k) && show(llmProposed.get(k)) === show(fixes[k]) ? 'llm' : 'changed'
         return bad.has(k) ? 'bad' : llm ? 'llm' : undefined
