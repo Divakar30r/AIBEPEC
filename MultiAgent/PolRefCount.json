@@ -12,8 +12,8 @@
       "Field": "StakerCodes.Unique",
       "Value":"SPS",
       "Combination": [
-        {"PolMaster.PolicyType": ["AC,CI,CI-CANCER"], "Count":[0,1]},
-        {"PolMaster.PolicyType": ["DI","TL"], "Count":0}
+        {"PolMaster.PolicyType": ["CI","CI-CANCER"], "Count":[0,1]},
+        {"PolMaster.PolicyType": ["DI","TL","AC"], "Count":0}
       ]
   },
  {
@@ -21,8 +21,8 @@
       "Field": "StakerCodes.Unique",
       "Value":"CH",
       "Combination": [
-        {"PolMaster.PolicyType": ["AC,CI,CI-CANCER"], "Count":[0,2]},
-        {"PolMaster.PolicyType": ["DI","TL"], "Count":0}
+        {"PolMaster.PolicyType": ["CI","CI-CANCER"], "Count":[0,2]},
+        {"PolMaster.PolicyType": ["DI","TL","AC"], "Count":0}
       ]
   }
 ]  

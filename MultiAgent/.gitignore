@@ -8,3 +8,4 @@ LLMEffects/logs/
 LLMEffects/LLMfeedback.json
 node_modules/
 ReviewUI/frontend/dist/
+Evals/results/

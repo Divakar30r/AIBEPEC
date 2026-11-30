@@ -4,7 +4,7 @@
                                                                       \\-> audit -> END  (round over)
 Routing (re-evaluated after every node, from the run file = persistent state):
   no run yet                                         -> generate   (Agent 1)
-  halted units, repair not run in this pass          -> repair     (B, no LLM)
+  halted units, first pass of a new batch (round 1) -> repair     (B, no LLM; never on re-runs)
   approved rule programs, not run in this pass       -> programs   (no LLM; all units)
   halted units, LLM on, units not yet seen by the LLM -> llm        (Agent 2)
   units still halted / in error                      -> await_human (Agent 3, END - the UI resumes the graph)
@@ -83,7 +83,7 @@ def route(state: SVState) -> str:
     data = _load(state["run_path"])
     done = state.get("done", [])
     halted = _halted(data)
-    if halted and "repair" not in done:
+    if halted and "repair" not in done and int(state.get("round", 1)) == 1:  # new batch only, never on re-runs
         return "repair"
     if state.get("programs", True) and "programs" not in done and rule_programs.approved_runnable():
         return "programs"
@@ -191,7 +191,7 @@ def start(units: int | None = None, seed: int | None = None, per_key: dict | Non
 
 
 def resume(run_path: str | Path, trigger: str = "human", llm: bool | None = None) -> SVState:
-    """After human corrections: a new pass (round + 1) - repair, LLM for units it hasn't seen, then wait/audit."""
+    """After human corrections: a new pass (round + 1) - programs, LLM for units it hasn't seen, then wait/audit."""
     data = _load(str(run_path))
     rnd = int((data.get("supervisor") or {}).get("round", 1)) + 1
     llm = load_config().llm_review if llm is None else llm

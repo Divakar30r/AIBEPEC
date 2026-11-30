@@ -30,6 +30,7 @@ import prompts  # noqa: E402
 from context import compact_counts, compact_rules, dumps, unit_payload  # noqa: E402
 from llm import EmptyReply, ToolsUnsupported, ask, ask_tools, parse_json, tool_support  # noqa: E402
 from settings import Settings, load_settings  # noqa: E402
+from Evals import tracing  # noqa: E402  (llm.py put MultiAgent/ on sys.path; LangSmith, no-op without a key)
 
 
 # --------------------------------------------------------------------------- local validation (read-only reuse)
@@ -199,6 +200,25 @@ def _facts(items: list[dict[str, Any]], units) -> str:
     return "\n".join(out) or "(no rule with a check)"
 
 
+def _normalize_deletes(answers: dict[str, Any]) -> None:
+    """A count decision with "to": "__delete__" on a field means: delete that record. Rewrite it to the
+    "field": "__delete__" form (so it merges with delete_records proposals and never becomes a value), one per record."""
+    for a in answers.values():
+        cds = (a or {}).get("count_decisions") if isinstance(a, dict) else None
+        if not cds:
+            continue
+        out, seen = [], set()
+        for c in cds:
+            if c.get("to") == "__delete__" or c.get("field") == "__delete__":
+                key = (c.get("table"), c.get("record"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                c = {**c, "field": "__delete__", "from": None, "to": None}
+            out.append(c)
+        a["count_decisions"] = out
+
+
 def _merge_deletes(answers: dict[str, Any], deletes: dict[str, list[dict[str, Any]]]) -> None:
     """delete_records proposals -> that unit's count_decisions ('__delete__'), screened like any other.
     Agent2's OWN delete decisions win: a proposal is added only for a table where it gave none itself
@@ -233,7 +253,13 @@ def _call(units, ctx: dict[str, str], cfg: Settings, feedback: str, show: bool,
     session = {**meta, "model": cfg.hf_model, "started_at": datetime.now().isoformat(timespec="seconds"),
                "units_sent": payload, "feedback": feedback or None, "raw_reply": None, "parsed": None, "error": None,
                "context_rules": [c["id"] for c in items], "tools_offered": tools_on,
-               "context_sent": _context_text(items, how) or None}  # exactly what Agent2 got from Setup
+               "context_sent": _context_text(items, how) or None,  # exactly what Agent2 got from Setup
+               "rules_sent": fmt.get("rules"), "count_rules_sent": fmt.get("count_rules")}  # for eval judges
+    session["thread_id"] = f"agent2_{meta.get('run_id')}"  # one LangSmith thread per run
+    rt_cm = tracing.trace("agent2_review", session["thread_id"], {"units": sorted(payload)},
+                          agent="Agent2", run_id=meta.get("run_id"), round=meta.get("round"), tools=tools_on)
+    rt = rt_cm.__enter__()
+    session["trace_id"] = tracing.run_id(rt)
     try:
         deletes: dict[str, list] = {}
         if tools_on:
@@ -251,12 +277,15 @@ def _call(units, ctx: dict[str, str], cfg: Settings, feedback: str, show: bool,
             session["raw_reply"] = ask(prompts.SYSTEM, user, cfg)
         session["parsed"] = parse_json(session["raw_reply"])
         answers = session["parsed"].get("units", {})
+        _normalize_deletes(answers)
         _merge_deletes(answers, deletes)
+        tracing.set_outputs(rt, {"units": answers, "tool_calls": len(session.get("tool_calls") or [])})
         return answers
     except Exception as e:
         session["error"] = f"{type(e).__name__}: {e}"
         raise
     finally:
+        rt_cm.__exit__(None, None, None)
         session["finished_at"] = datetime.now().isoformat(timespec="seconds")
         if cfg.session_log:
             _log(session)

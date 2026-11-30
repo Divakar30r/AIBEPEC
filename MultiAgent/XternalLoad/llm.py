@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import os
+import sys
 
 from openai import OpenAI
 
 from config import Settings, settings
+
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))  # MultiAgent/ (Evals)
+from Evals import tracing  # noqa: E402  (LangSmith; no-op without a key)
 
 # "Thinking" models (e.g. DeepSeek-V4.1-Flash) otherwise spend the whole max_tokens on hidden reasoning and
 # return no text. "none" switches it off (same as LLMEffects/llm.py); set XTERNAL_REASONING_EFFORT= (empty)
@@ -16,7 +20,7 @@ REASONING_EFFORT = os.getenv("XTERNAL_REASONING_EFFORT", "none")
 def ask(system: str, user: str, cfg: Settings = settings) -> str:
     if not cfg.hf_token:
         raise RuntimeError("HUGGINGFACEHUB_API_TOKEN is not set (see .env.example)")
-    client = OpenAI(base_url=cfg.hf_base_url, api_key=cfg.hf_token)
+    client = tracing.client(OpenAI(base_url=cfg.hf_base_url, api_key=cfg.hf_token))
     # No history: every call is exactly one system + one user message.
     resp = client.chat.completions.create(
         model=cfg.hf_model,

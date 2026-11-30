@@ -38,6 +38,10 @@ STEPS: list[dict[str, Any]] = [
     {"id": "compile", "label": "5. Compile rule programs (LLM, once)", "cwd": "LLMEffects", "args": ["compile_rules.py"],
      "outputs": ["DAGRegistry/rule_programs.json"],
      "help": "The LLM writes JSON step programs for cross-field rules; they arrive as drafts to moderate below."},
+    {"id": "evals", "label": "6. Run evals (schema match + rule contexts)", "cwd": ".",
+     "args": ["-m", "Evals.run_evals", "--mapping", "--rules"], "outputs": ["Evals/results"],
+     "help": "Before a batch: Schemamatch_context_Sufficiency, type_variations, Rule_Config_Deviation / violation. "
+             "Judge = Evals/.env; results in Evals/results and, with a LangSmith key, as feedback on the traces."},
 ]
 _JOBS: dict[str, dict[str, Any]] = {}
 _JLOCK = threading.Lock()

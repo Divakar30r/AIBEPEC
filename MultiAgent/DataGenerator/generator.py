@@ -527,7 +527,7 @@ def llm_count_decisions(run_path: Path | str, unit: dict[str, Any]) -> tuple[lis
     fixes, dels = [], {}
     for c in rv.get("count_decisions") or []:
         t, r = c.get("table"), c.get("record")
-        if c.get("field") == "__delete__":
+        if c.get("field") == "__delete__" or c.get("to") == "__delete__":  # both forms mean: delete the record
             if isinstance(r, int) and isinstance(unit["draft"].get(t), list) and 0 <= r < len(unit["draft"][t]):
                 dels.setdefault(t, set()).add(r)
         elif c.get("to") not in (None, "") and c.get("field"):
@@ -687,5 +687,88 @@ def main() -> None:
     print(f"-> {out}")
 
 
+
 if __name__ == "__main__":
     main()
+
+# ------------------------------------------------------------------------------------------------
+#  ** UNDERSTANDING **
+# ------------------------------------------------------------------------------------------------
+
+# Loads values from randomly based on Dependency DAG and count rules of related tables set in home screen
+# class Unit:    unit_id: ,key, Draft, running status, halted_before_level, levels_done, violation list, notes list, blocked list
+
+# Draft: unit level parent(key:"parent") and related tables 
+# violation list - Broken rules
+# Notes list - Auto assinged values per (A) conversion, (B) count suggesions and based on weight pairs
+# blocked list - Waiting on dependencies...
+
+# Draft (Draft = dict[str, Any], generator.py:37) is one policy and its related records:
+# {"PolMaster": {"PolicyNumber": "K3", "PolicyType": "TL", ...},       # parent: one dict
+#  "PolStakes": [{"StakerName": "A", ...}, {"StakerName": "B", ...}]}  # child: a list of dicts
+
+# rec is one record inside a draft: the parent dict itself, or one dict from a child list. 
+# For example, rec = draft["PolStakes"][1]. In the code you selected, rec[field] = value sets one cell.
+
+# Drafts does _NOT_ mean [Units]
+
+# Before LLM: before_llm  - a deep copy of the draft taken once, at the LLM's first change. 
+# After LLM: the unit's current draft.rificationne needed. 
+ 
+# class Plan:		 version, rules, levels, deps, count_rules, count_version,  derived
+# - this is entire rules, all are nested variables so the entire list fits in other ...
+# - derived: added for implied rules coming in from FieldDesc.MD
+
+# ------------------------------------------------------------------------------------------------
+#  ** FUNCTIONS **
+# ------------------------------------------------------------------------------------------------
+# faker_value():  random from list, integers, date
+# applicable() - Checks whether branch in (DependencGraph/DAG is applicable)
+#  - value_from_branch() : Type of conditions in the branch - List, range comparison, int
+# check_all()
+#  - validate() pulls all PolRef(registry_dump.json) + check_draft_counts() pulls all PolRefCount (Count_Dump.json) but only for 
+#  filled values(i.e till which level validation has gone thru)
+
+# new_key() - generates a new key at unit level
+# advance() 
+# - 	triggers generation for a single unit, Iteration of level by level, the fields 
+# 	continue to fill at all levels until their dependencies are blocked [blocked] due to violation else added to [attempted] 
+# 	and loaded from xls source randomly
+# -	if formula is not None:   # derived (approved link) comes first as other dep fields would have got loaded and this should
+#  not be loaded by anything else
+# 	elif target in src:   	  # B) External source CSV
+# 	elif (table, fld) in plan.rules:      # C) rule
+# 	else:                                 # D) Faker
+# derived_value() uses Tools.steps.execute() method to run the program fix stored as JSON in runtime and returnt the value
+# _rngs(): Faker 
+# run_unit: Loads key, Draft with related tables count(mentioned in UI) and calls _advance() for generation
+# rerun_unit:
+# - Pulls from the saved unit.draft copy, fixes are in DB datatype and are converted back
+# - Deletions also sent as parm, maintain it as kept and gone list comparing with pre image. Before removing from Draft ,
+#  check parent/min count of related table
+# - if blocked fields in Unit, check from which level it can be run and set level and calls _advance() for re-generation
+
+# delete_unit_in_file() : Option -"Delete Unit" in UI
+
+# _record_change()  keeps the who-changed-what lists (user_applied, llm_applied, program_applied) across attempts,
+#  folding the same author's later change of the same cell into one entry (original -> latest).
+#  Note that mutiple saves in UI before Apply are held in the UI and sent as one fixes list; they are not merged here.
+# _rerun_once : single path for every re-run of one unit: (saves Before Image) the UI Apply (via rerun_in_file), 
+# the LLM cycle (_llm_cycle, by_llm=True), the programs agent (author="program")
+# _llm_cycle: (LLM Agent 2 trigger from a batch run) 
+# calls   apply_llm_conversions()->llm_conversions() [ handled by LLMEffects and rcv'd in 'llm_review_<runId>.json'] 
+# and apply_llm_conversions()->llm_count_decisions() [ handled by LLMEffects and rcv'd in 'llm_review_<runId>.json'
+#  which is later updated in UI variables and maintained as 'gone'] 
+# and then triggers llm_review() which runs progam LLMEffects/review.py main method as source file runtime command exec to avoid executing 
+# rerun_in_file() - reruns for a single unit and results fetched from file - Background run
+# run() - Run all units in parallel Multi threaded
+# run_done() - Update completed status once all threads completed
+# collect_if_done - Once per batch run, merge the run's  final outcome (LLM changes + user corrections) into LLMfeedback.json.
+#  Weighted pairs are loaded thru collect_feedback()
+ 
+# swap_child_sets() - part of Agent:repair (one time activity during first instance of batch execution never at unit level runs) to see
+#  whether swapping any units children match with other reg. count decision . Also when an individual unit is re-run it
+#  still looks for other units which has not reached it's point
+
+
+

@@ -26,9 +26,7 @@
           }
         }
       },
-      "fix": null,
-      "status": "draft",
-      "context": "ExpirationDate is derived from EffectiveDate and Term. If it does not match, recompute it from EffectiveDate + Term; never set it directly."
+      "fix": null
     },
     {
       "id": "at-least-one-active-staker-if-not-expired",
@@ -65,13 +63,13 @@
         ]
       },
       "fix": null,
-      "status": "draft",
-      "context": "If the policy is not Expired, there must be at least one PolStakes record with StakerStatus = Active. Use count_values on PolStakes.StakerStatus with value Active; if zero, a human must decide which staker to activate or whether to expire the policy."
+      "context": "If PolicyStatus is not Expired and no active staker exists, a human must decide which staker to reactivate or whether to change the policy status."
     },
     {
       "id": "ins-staker-count",
-      "rule": "Exactly one INS stakeholder per policy",
+      "rule": "Exactly one INS staker per policy",
       "fields": [
+        "PolMaster.PolicyType",
         "PolStakes.StakerCodes.Unique"
       ],
       "check": {
@@ -88,12 +86,11 @@
         ]
       },
       "fix": null,
-      "status": "draft",
-      "context": "Every policy must have exactly one stakeholder with StakerCodes.Unique = INS. Use count_values on PolStakes.StakerCodes.Unique with value INS. If count is 0, a human must add the INS record; if >1, a human must remove the surplus INS record (delete_records on PolStakes where StakerCodes.Unique = INS)."
+      "context": "Use count_values to check the number of INS stakers. If zero, add an INS record; if more than one, remove the surplus record after human review."
     },
     {
       "id": "sps-staker-count",
-      "rule": "At most one SPS stakeholder; not allowed for DI or TL policies",
+      "rule": "SPS staker allowed only for AC, CI, CI-CANCER policies, at most one",
       "fields": [
         "PolMaster.PolicyType",
         "PolStakes.StakerCodes.Unique"
@@ -130,12 +127,11 @@
         ]
       },
       "fix": null,
-      "status": "draft",
-      "context": "SPS stakeholders are allowed only for PolicyType AC, CI or CI-CANCER, and at most one. For DI or TL there must be none. Use count_values on PolStakes.StakerCodes.Unique with value SPS; if the policy type forbids SPS or count >1, a human must remove the surplus SPS record (delete_records on PolStakes where StakerCodes.Unique = SPS)."
+      "context": "For DI and TL policies, SPS stakers are not allowed. Use count_values to check; if present, remove the SPS record after human review."
     },
     {
       "id": "ch-staker-count",
-      "rule": "At most two CH stakeholders; not allowed for DI or TL policies",
+      "rule": "CH staker allowed only for AC, CI, CI-CANCER policies, at most two",
       "fields": [
         "PolMaster.PolicyType",
         "PolStakes.StakerCodes.Unique"
@@ -172,8 +168,7 @@
         ]
       },
       "fix": null,
-      "status": "draft",
-      "context": "CH stakeholders are allowed only for PolicyType AC, CI or CI-CANCER, and at most two. For DI or TL there must be none. Use count_values on PolStakes.StakerCodes.Unique with value CH; if the policy type forbids CH or count >2, a human must remove the surplus CH records (delete_records on PolStakes where StakerCodes.Unique = CH)."
+      "context": "For DI and TL policies, CH stakers are not allowed. Use count_values to check; if present, remove the CH record after human review."
     }
   ]
 }

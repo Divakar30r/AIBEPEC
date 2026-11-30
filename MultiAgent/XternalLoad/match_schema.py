@@ -23,6 +23,7 @@ import Schemafetcher  # noqa: E402  (DBHandler: the only DB client)
 import vector_store  # noqa: E402
 
 OUTPUT_PATH = HERE / "mapping.json"
+CONTEXT_PATH = HERE / "mapping_context.json"  # what the LLM saw per column + the LangSmith thread (for Evals)
 
 
 def target_fields(text: str) -> list[str]:
@@ -80,10 +81,21 @@ def main() -> None:
         per_col.setdefault(col, content)
     context = "\n\n".join(per_col.values())
 
+    db_schema = db_schema_context(field_desc)
     user = prompts.SCHEMA_MATCH_USER.format(
-        field_desc=field_desc, db_schema=db_schema_context(field_desc), format_tokens=prompts.FORMAT_TOKENS,
+        field_desc=field_desc, db_schema=db_schema, format_tokens=prompts.FORMAT_TOKENS,
         column_context=context, column_names=", ".join(names))
-    answer = llm.ask(prompts.SCHEMA_MATCH_SYSTEM, user)
+    from datetime import datetime
+    from Evals import tracing  # importable: llm.py put MultiAgent/ on sys.path
+    started = datetime.now()
+    thread = f"mapping_{started:%Y%m%d_%H%M%S}"
+    with tracing.trace("schema_match", thread, {"columns": sorted(per_col)}, agent="XternalLoad") as rt:
+        answer = llm.ask(prompts.SCHEMA_MATCH_SYSTEM, user)
+        tracing.set_outputs(rt, {"reply_chars": len(answer)})
+    CONTEXT_PATH.write_text(json.dumps({
+        "thread_id": thread, "trace_id": tracing.run_id(rt), "created_at": started.isoformat(timespec="seconds"),
+        "source": source, "column_names": names, "columns": per_col,  # columns = the chunks the LLM was sent
+        "field_desc": field_desc, "db_schema": db_schema}, indent=2, ensure_ascii=False), encoding="utf-8")
     try:
         OUTPUT_PATH.write_text(json.dumps(json.loads(answer), indent=2), encoding="utf-8")
     except json.JSONDecodeError:

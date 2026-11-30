@@ -12,6 +12,9 @@ from openai import APIConnectionError, APITimeoutError, InternalServerError, Ope
 
 from settings import Settings
 
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))  # MultiAgent/ (Evals)
+from Evals import tracing  # noqa: E402  (LangSmith; no-op without a key)
+
 
 RETRIES = int(os.getenv("LLMEFFECTS_RETRIES", "4"))  # extra attempts after a rate limit / temporary error
 BACKOFF = (10, 30, 60, 120)  # seconds between attempts, unless the provider says how long (Retry-After)
@@ -31,7 +34,7 @@ def _wait_for(err: Exception, attempt: int) -> float:
 def ask(system: str, user: str, cfg: Settings) -> str:
     if not cfg.hf_token:
         raise RuntimeError("HUGGINGFACEHUB_API_TOKEN is not set in LLMEffects/.env (see LLMEffects/.env.example)")
-    client = OpenAI(base_url=cfg.hf_base_url, api_key=cfg.hf_token)
+    client = tracing.client(OpenAI(base_url=cfg.hf_base_url, api_key=cfg.hf_token))
     for attempt in range(RETRIES + 1):
         try:
             resp = client.chat.completions.create(
@@ -93,7 +96,7 @@ def ask_tools(system: str, user: str, cfg: Settings, tools: list[dict], run_tool
     from openai import BadRequestError, UnprocessableEntityError
     if not cfg.hf_token:
         raise RuntimeError("HUGGINGFACEHUB_API_TOKEN is not set in LLMEffects/.env (see LLMEffects/.env.example)")
-    client = OpenAI(base_url=cfg.hf_base_url, api_key=cfg.hf_token)
+    client = tracing.client(OpenAI(base_url=cfg.hf_base_url, api_key=cfg.hf_token))
     messages: list[dict] = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     calls: list[dict] = []
     extra = {"reasoning_effort": REASONING_EFFORT} if REASONING_EFFORT else {}

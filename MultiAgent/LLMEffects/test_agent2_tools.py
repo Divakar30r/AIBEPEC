@@ -214,3 +214,14 @@ def test_tool_delete_reports_original_record_numbers(mods):
         answers = mods.review._call(units, ctx, mods.cfg, "", False, {"run_id": "t", "round": 1})
     assert [(c["record"], c["field"]) for c in answers["3"]["count_decisions"]] == [(2, "__delete__"), (3, "__delete__")]
     assert len(units[0]["draft"]["PolStakes"]) == 4  # the run's unit is changed only when B is applied
+
+
+def test_to_delete_is_one_deletion_merged_with_the_tool(mods):
+    answers = {"7": {"count_decisions": [
+        {"table": "PolStakes", "record": 1, "field": "StakerCodes.Unique", "from": "INS", "to": "__delete__", "reason": "surplus"},
+        {"table": "PolStakes", "record": 0, "field": "Gender", "from": "M", "to": "F"}]}}
+    mods.review._normalize_deletes(answers)
+    mods.review._merge_deletes(answers, {"7": [{"table": "PolStakes", "records": [1], "where": [{"x": 1}]}]})
+    cds = answers["7"]["count_decisions"]
+    assert [(c["record"], c["field"], c["to"]) for c in cds] == [(1, "__delete__", None), (0, "Gender", "F")]
+    assert cds[0]["reason"] == "surplus"  # Agent2's own decision kept, the tool's duplicate not added
