@@ -50,7 +50,8 @@ Reply with ONE JSON object and nothing else:
                        "parent_field": "", "parent_value": "", "reason": ""}],
   "suggestions":     [{"table": "", "record": null, "field": "", "current": "", "suggested": "", "reason": ""}]
 }}}
-Include every unit_id given, with empty lists when nothing applies.
+Include every unit_id given, with empty lists when nothing applies. Key the reply by unit_id (e.g. "7"), not by the
+unit key the tools use.
 
 """
 
@@ -80,13 +81,24 @@ violations go into A/B/C as usual, and say "context <id>" in the reason):
 
 """
 
-CONTEXT_TOOLS = """You may call the tools to check a unit exactly (always pass its unit_id). delete_records
-removes the matching related records from that unit's working copy (later counts see it; never the parent or every
-record) and they are deleted from the run after the app screens them. You need not repeat them in count_decisions;
-if you do list "__delete__" decisions for a table, your list is used for that table instead."""
+CONTEXT_TOOLS = """You may call the tools to check and change the units (address a unit by its key).
+Reading: get_units(keys) returns whole units (parent + related records with their record numbers) - pass all the
+keys you need in ONE call; get_parent / get_child read one unit; get_value(s) / count_values check fields and counts.
+Changing (the working copy; later reads and counts see it, the app screens and applies it after your answer):
+- update_record(field, key, value, record) fixes a REPORTED violation only - a listed field violation (A) or
+  the counted field of a broken count (B); any other cell is refused. Its answer lists the unit's violations
+  after the change. You need not repeat it in conversions / count_decisions. Real-world inconsistencies
+  (C suggestions) are never changed with a tool - list them in suggestions; a human corrects them in the UI.
+- delete_records(key, table, where) removes the matching related records (never the parent or every record);
+  if you also list "__delete__" decisions for a table, your list is used for that table instead.
+Record numbers stay as first given, also after a delete."""
 
 CONTEXT_FACTS = """The app already evaluated the rules that have a check (no tools are available):
 {facts}"""
+
+UNITS_BY_TOOL = """(Drafts are not included: start with ONE get_units call with every key below, then decide A/B/C -
+C) suggestions need each unit's data too. Each violation names its table, record number and field.)
+"""
 
 FEEDBACK = """
 PREVIOUS ROUND: your earlier answers (applied) still left these problems. Revise ONLY the listed units,

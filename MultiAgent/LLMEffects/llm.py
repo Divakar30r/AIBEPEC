@@ -43,6 +43,14 @@ def ask(system: str, user: str, cfg: Settings) -> str:
                 temperature=cfg.hf_temperature, max_tokens=cfg.hf_max_new_tokens,
                 **({"reasoning_effort": REASONING_EFFORT} if REASONING_EFFORT else {}),
             )
+            if resp is None or not resp.choices:  # the provider's error payload instead of an answer
+                if attempt == RETRIES:
+                    raise EmptyReply(f"{cfg.hf_model}: {_why_empty(resp)}")
+                wait = float(BACKOFF[min(attempt, len(BACKOFF) - 1)])
+                print(f"LLM reply had no choices ({_why_empty(resp)}); retry {attempt + 1}/{RETRIES} in {wait:.0f}s",
+                      file=sys.stderr)
+                time.sleep(wait)
+                continue
             choice = resp.choices[0]
             text = choice.message.content or ""
             if not text.strip() and choice.finish_reason == "length":
@@ -100,8 +108,11 @@ def ask_tools(system: str, user: str, cfg: Settings, tools: list[dict], run_tool
     messages: list[dict] = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     calls: list[dict] = []
     extra = {"reasoning_effort": REASONING_EFFORT} if REASONING_EFFORT else {}
-    for rnd in range(max_rounds + 1):
-        last = rnd == max_rounds  # final round: no more tools, ask for the answer
+    nudged = False
+    for rnd in range(max_rounds + 2):  # max_rounds with tools, then a final answer round (+1 if the JSON is missing)
+        last = rnd >= max_rounds  # no more tools: ask for the answer
+        if rnd == max_rounds and not nudged:
+            messages.append({"role": "user", "content": FINAL_NUDGE})
         for attempt in range(RETRIES + 1):
             try:
                 resp = client.chat.completions.create(
@@ -123,9 +134,15 @@ def ask_tools(system: str, user: str, cfg: Settings, tools: list[dict], run_tool
                   file=sys.stderr)
             time.sleep(wait)
         msg = resp.choices[0].message
-        tcs = getattr(msg, "tool_calls", None) or []
+        tcs = [] if last else getattr(msg, "tool_calls", None) or []  # after the tool rounds: tool calls are ignored
         if not tcs:
-            return msg.content or "", calls
+            text = msg.content or ""
+            if "{" in text or nudged:
+                return text, calls
+            nudged = True  # prose / empty answer: ask once more for the JSON only, no tools
+            messages += [{"role": "assistant", "content": text}, {"role": "user", "content": JSON_NUDGE}]
+            max_rounds = min(max_rounds, rnd + 1)
+            continue
         messages.append({"role": "assistant", "content": msg.content or "",
                          "tool_calls": [{"id": t.id, "type": "function",
                                          "function": {"name": t.function.name, "arguments": t.function.arguments}}
@@ -140,6 +157,11 @@ def ask_tools(system: str, user: str, cfg: Settings, tools: list[dict], run_tool
             calls.append({"name": t.function.name, "args": t.function.arguments, "result": result})
             messages.append({"role": "tool", "tool_call_id": t.id, "content": json.dumps(result, default=str)})
     return "", calls
+
+
+FINAL_NUDGE = ("The tool rounds are over - no more tool calls. Reply now with the ONE JSON object described in the "
+               "instructions, using what the tools returned.")
+JSON_NUDGE = "Your reply had no JSON. Reply with ONLY the JSON object described in the instructions, nothing else."
 
 
 SUPPORT_FILE = __import__("pathlib").Path(__file__).resolve().parent / "tool_support.json"

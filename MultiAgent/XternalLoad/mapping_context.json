@@ -1,7 +1,7 @@
 {
-  "thread_id": "mapping_20261130_172612",
-  "trace_id": "01a22c50-0c8d-7549-8f22-ad12db9d06f9",
-  "created_at": "2026-11-30T17:26:12",
+  "thread_id": "mapping_20261130_203746",
+  "trace_id": "01a22cff-70d3-72c5-b7bc-bb2acd46323e",
+  "created_at": "2026-11-30T20:37:46",
   "source": "HealthDataset.csv",
   "column_names": [
     "aadhaar_masked",

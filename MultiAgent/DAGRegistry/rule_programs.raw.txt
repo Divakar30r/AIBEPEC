@@ -2,7 +2,7 @@
   "programs": [
     {
       "id": "expiration-effective-plus-term",
-      "rule": "ExpirationDate is always EffectiveDate + Term",
+      "rule": "ExpirationDate is always EffectiveDate+Term",
       "fields": [
         "PolMaster.ExpirationDate",
         "PolMaster.EffectiveDate",
@@ -26,11 +26,32 @@
           }
         }
       },
-      "fix": null
+      "check": {
+        "op": "eq",
+        "args": [
+          {
+            "get": "PolMaster.ExpirationDate"
+          },
+          {
+            "fn": "date_difference",
+            "args": {
+              "date": {
+                "get": "PolMaster.EffectiveDate"
+              },
+              "period": {
+                "get": "PolMaster.Term"
+              }
+            }
+          }
+        ]
+      },
+      "fix": null,
+      "status": "draft",
+      "context": "ExpirationDate is derived from EffectiveDate and Term. Do not set it directly; if it is wrong, correct EffectiveDate or Term (or leave for a human)."
     },
     {
-      "id": "at-least-one-active-staker-if-not-expired",
-      "rule": "At least one active staker if policy not expired",
+      "id": "policy-not-expired-needs-active-staker",
+      "rule": "At least one active if policy not expired",
       "fields": [
         "PolMaster.PolicyStatus",
         "PolStakes.StakerStatus"
@@ -63,14 +84,15 @@
         ]
       },
       "fix": null,
-      "context": "If PolicyStatus is not Expired and no active staker exists, a human must decide which staker to reactivate or whether to change the policy status."
+      "status": "draft",
+      "context": "If PolicyStatus is not Expired, at least one PolStakes record must have StakerStatus Active. Use count_values on PolStakes.StakerStatus with value Active; if zero, a human must decide whether to add or reactivate a staker."
     },
     {
-      "id": "ins-staker-count",
-      "rule": "Exactly one INS staker per policy",
+      "id": "ins-count-exactly-one",
+      "rule": "INS: 1..1 (any)",
       "fields": [
-        "PolMaster.PolicyType",
-        "PolStakes.StakerCodes.Unique"
+        "PolStakes.StakerCodes.Unique",
+        "PolMaster.PolicyType"
       ],
       "check": {
         "op": "eq",
@@ -86,89 +108,162 @@
         ]
       },
       "fix": null,
-      "context": "Use count_values to check the number of INS stakers. If zero, add an INS record; if more than one, remove the surplus record after human review."
+      "status": "draft",
+      "context": "Every policy must have exactly one INS stakeholder. Use count_values on PolStakes.StakerCodes.Unique with value INS; if not 1, a human must add or remove the INS record."
     },
     {
-      "id": "sps-staker-count",
-      "rule": "SPS staker allowed only for AC, CI, CI-CANCER policies, at most one",
+      "id": "sps-count-allowed",
+      "rule": "SPS: 0..1 (CI,CI-CANCER); not allowed (DI,TL,AC)",
       "fields": [
-        "PolMaster.PolicyType",
-        "PolStakes.StakerCodes.Unique"
+        "PolStakes.StakerCodes.Unique",
+        "PolMaster.PolicyType"
       ],
       "check": {
         "op": "or",
         "args": [
           {
-            "op": "in",
+            "op": "and",
             "args": [
               {
-                "get": "PolMaster.PolicyType"
+                "op": "in",
+                "args": [
+                  {
+                    "get": "PolMaster.PolicyType"
+                  },
+                  [
+                    "CI",
+                    "CI-CANCER"
+                  ]
+                ]
               },
-              [
-                "AC",
-                "CI",
-                "CI-CANCER"
-              ]
+              {
+                "op": "le",
+                "args": [
+                  {
+                    "fn": "count_values",
+                    "args": {
+                      "field": "PolStakes.StakerCodes.Unique",
+                      "value": "SPS"
+                    }
+                  },
+                  1
+                ]
+              }
             ]
           },
           {
-            "op": "eq",
+            "op": "and",
             "args": [
               {
-                "fn": "count_values",
-                "args": {
-                  "field": "PolStakes.StakerCodes.Unique",
-                  "value": "SPS"
-                }
+                "op": "in",
+                "args": [
+                  {
+                    "get": "PolMaster.PolicyType"
+                  },
+                  [
+                    "DI",
+                    "TL",
+                    "AC"
+                  ]
+                ]
               },
-              0
+              {
+                "op": "eq",
+                "args": [
+                  {
+                    "fn": "count_values",
+                    "args": {
+                      "field": "PolStakes.StakerCodes.Unique",
+                      "value": "SPS"
+                    }
+                  },
+                  0
+                ]
+              }
             ]
           }
         ]
       },
       "fix": null,
-      "context": "For DI and TL policies, SPS stakers are not allowed. Use count_values to check; if present, remove the SPS record after human review."
+      "status": "draft",
+      "context": "For CI and CI-CANCER, SPS count must be 0 or 1. For DI, TL, AC, SPS count must be 0. Use count_values on PolStakes.StakerCodes.Unique with value SPS; if broken, a human must add or remove the SPS record."
     },
     {
-      "id": "ch-staker-count",
-      "rule": "CH staker allowed only for AC, CI, CI-CANCER policies, at most two",
+      "id": "ch-count-allowed",
+      "rule": "CH: 0..2 (CI,CI-CANCER); not allowed (DI,TL,AC)",
       "fields": [
-        "PolMaster.PolicyType",
-        "PolStakes.StakerCodes.Unique"
+        "PolStakes.StakerCodes.Unique",
+        "PolMaster.PolicyType"
       ],
       "check": {
         "op": "or",
         "args": [
           {
-            "op": "in",
+            "op": "and",
             "args": [
               {
-                "get": "PolMaster.PolicyType"
+                "op": "in",
+                "args": [
+                  {
+                    "get": "PolMaster.PolicyType"
+                  },
+                  [
+                    "CI",
+                    "CI-CANCER"
+                  ]
+                ]
               },
-              [
-                "AC",
-                "CI",
-                "CI-CANCER"
-              ]
+              {
+                "op": "le",
+                "args": [
+                  {
+                    "fn": "count_values",
+                    "args": {
+                      "field": "PolStakes.StakerCodes.Unique",
+                      "value": "CH"
+                    }
+                  },
+                  2
+                ]
+              }
             ]
           },
           {
-            "op": "eq",
+            "op": "and",
             "args": [
               {
-                "fn": "count_values",
-                "args": {
-                  "field": "PolStakes.StakerCodes.Unique",
-                  "value": "CH"
-                }
+                "op": "in",
+                "args": [
+                  {
+                    "get": "PolMaster.PolicyType"
+                  },
+                  [
+                    "DI",
+                    "TL",
+                    "AC"
+                  ]
+                ]
               },
-              0
+              {
+                "op": "eq",
+                "args": [
+                  {
+                    "fn": "count_values",
+                    "args": {
+                      "field": "PolStakes.StakerCodes.Unique",
+                      "value": "CH"
+                    }
+                  },
+                  0
+                ]
+              }
             ]
           }
         ]
       },
       "fix": null,
-      "context": "For DI and TL policies, CH stakers are not allowed. Use count_values to check; if present, remove the CH record after human review."
+      "status": "draft",
+      "context": "For CI and CI-CANCER, CH count must be 0, 1, or 2. For DI, TL, AC, CH count must be 0. Use count_values on PolStakes.StakerCodes.Unique with value CH; if broken, a human must add or remove CH records."
     }
   ]
 }

@@ -61,13 +61,13 @@ def config() -> dict[str, Any]:
     cfg = load_config()
     try:
         levels = [[f"{t}.{f}" for t, f in lv] for lv in build_plan(cfg).levels]
-    except FileNotFoundError:  # fresh start: no rule dump yet - the Setup tab creates it (step 4a)
+    except (FileNotFoundError, ValueError):  # fresh start: no rule dump yet - the Setup tab creates it (step 4a)
         levels = []
     try:
         list_fields = sorted(fb_weights._feedback_module().list_fields())
-    except FileNotFoundError:
+    except (FileNotFoundError, ValueError):  # missing or emptied by reset_generated.sh
         list_fields = []
-    return {"parent": cfg.parent, "setup_needed": not Path(cfg.registry_dump).exists(), "key_field": cfg.key_field, "db_name": cfg.db_name, "units": cfg.units,
+    return {"parent": cfg.parent, "setup_needed": not (Path(cfg.registry_dump).exists() and Path(cfg.registry_dump).stat().st_size), "key_field": cfg.key_field, "db_name": cfg.db_name, "units": cfg.units,
             "llm_review": cfg.llm_review,
             "children": {c: {"key_field": v["key_field"], "fk": v["fk"], "min": v["min_per_key"],
                              "max": v["max_per_key"]} for c, v in cfg.children.items()},

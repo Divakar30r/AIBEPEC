@@ -26,12 +26,12 @@
       "PolMaster.ThirdParty",
       "PolStakes.StakerCodes.Unique"
     ],
-    "PolStakes.StakerCodes.Additional": [
-      "PolStakes.StakerAge"
-    ],
     "PolStakes.StakerCodes.Unique": [
       "PolStakes.StakerAge",
       "PolStakes.StakerCodes.Additional"
+    ],
+    "PolStakes.StakerCodes.Additional": [
+      "PolStakes.StakerAge"
     ],
     "PolMaster.SystemDate": [
       "PolMaster.EffectiveDate"

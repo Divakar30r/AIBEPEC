@@ -1,5 +1,5 @@
 {
-  "version": "5b5854c7922e",
+  "version": "147cfbecedc7",
   "source": "PolRefCount.json",
   "semantics": {
     "no_match": "allowed",
@@ -59,7 +59,6 @@
           "when": {
             "PolMaster.PolicyType": {
               "in": [
-                "AC",
                 "CI",
                 "CI-CANCER"
               ]
@@ -80,7 +79,8 @@
             "PolMaster.PolicyType": {
               "in": [
                 "DI",
-                "TL"
+                "TL",
+                "AC"
               ]
             }
           },
@@ -112,7 +112,6 @@
           "when": {
             "PolMaster.PolicyType": {
               "in": [
-                "AC",
                 "CI",
                 "CI-CANCER"
               ]
@@ -133,7 +132,8 @@
             "PolMaster.PolicyType": {
               "in": [
                 "DI",
-                "TL"
+                "TL",
+                "AC"
               ]
             }
           },

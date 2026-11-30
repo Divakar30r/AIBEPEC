@@ -7,6 +7,7 @@ from __future__ import annotations
 import inspect
 import json
 import re
+import types
 import typing
 
 _JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean", dict: "object", list: "array"}
@@ -17,13 +18,29 @@ def _arg_docs(doc: str) -> dict[str, str]:
     return {m[1]: m[2].strip() for m in re.finditer(r"^\s+(\w+):\s*(.+)$", part, re.M)}
 
 
+def _unwrap(hint):
+    """X | None / Optional[X] -> X (only unions are unwrapped; list[str] stays list[str])."""
+    if typing.get_origin(hint) in (typing.Union, types.UnionType):
+        args = [a for a in typing.get_args(hint) if a is not type(None)]
+        return args[0] if args else hint
+    return hint
+
+
 def _json_type(hint) -> str | None:
     """JSON type of a hint; None for Any (any JSON value)."""
     if hint is typing.Any:
         return None
-    args = [a for a in typing.get_args(hint) if a is not type(None)]
-    base = args[0] if args else hint
+    base = _unwrap(hint)
     return _JSON_TYPES.get(typing.get_origin(base) or base, "string")
+
+
+def _prop(hint) -> dict:
+    jt = _json_type(hint)
+    out: dict = {"type": jt} if jt else {}
+    item = typing.get_args(_unwrap(hint))
+    if jt == "array" and item and item[0] in _JSON_TYPES:
+        out["items"] = {"type": _JSON_TYPES[item[0]]}  # list[str] -> items: string
+    return out
 
 
 def schema(fn) -> dict:
@@ -32,8 +49,7 @@ def schema(fn) -> dict:
     docs = _arg_docs(doc)
     props, required = {}, []
     for name, p in inspect.signature(fn).parameters.items():
-        jt = _json_type(hints.get(name, str))
-        props[name] = {**({"type": jt} if jt else {}), "description": docs.get(name, "")}
+        props[name] = {**_prop(hints.get(name, str)), "description": docs.get(name, "")}
         if p.default is inspect.Parameter.empty:
             required.append(name)
     return {"type": "function", "function": {

@@ -208,3 +208,153 @@ def delete_records(table: str, where: list[dict] | None = None) -> dict:
     if len(numbers) > 1:
         out["warning"] = f"where matched {len(numbers)} records - all of them were removed"
     return out
+
+
+# ---------------------------------------------------------------- Agent2 only: units addressed by key
+# The app binds every unit of Agent2's batch by its key (bind_units); these tools take the key themselves, so one
+# call can read several units. Child record numbers are the ORIGINAL seq# (REC), stable after a delete_records.
+_UNITS: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar("units", default=None)
+_UPDATES: contextvars.ContextVar[list | None] = contextvars.ContextVar("updates", default=None)
+
+
+@contextlib.contextmanager
+def bind_units(drafts: dict[str, dict[str, Any]], locked: set[str] | frozenset = frozenset(),
+               validate=None, allow=None) -> Generator[None, None, None]:
+    """drafts: {key: working draft}. locked: 'Table.Field' that update_record may never change (masked fields).
+    validate(key) -> the unit's violations after a change (Agent1's checks), shown by update_record.
+    allow(key, table, record, field) -> None when that cell may be changed, else why not (only reported
+    violations - A / B - may be fixed with update_record; C) suggestions are corrected by a human)."""
+    tok = _UNITS.set({"drafts": drafts, "locked": set(locked), "validate": validate, "allow": allow})
+    try:
+        yield
+    finally:
+        _UNITS.reset(tok)
+
+
+@contextlib.contextmanager
+def collect_updates() -> Generator[list, None, None]:
+    """Collect the update_record changes made inside this block (Agent2's tool loop reads them)."""
+    sink: list = []
+    tok = _UPDATES.set(sink)
+    try:
+        yield sink
+    finally:
+        _UPDATES.reset(tok)
+
+
+def _bound() -> dict[str, Any]:
+    b = _UNITS.get()
+    if b is None:
+        raise LookupError("no units bound")
+    return b
+
+
+def unit_draft(key: str) -> dict[str, Any]:
+    drafts = _bound()["drafts"]
+    if str(key) not in drafts:
+        raise LookupError(f"unknown key {key!r}; keys: {sorted(drafts)}")
+    return drafts[str(key)]
+
+
+def _clean(rec: dict[str, Any]) -> dict[str, Any]:
+    """Only FILLED fields (no internal record tag, no empty values), so Agent2 never reasons about blanks."""
+    return {k: v for k, v in rec.items() if k != REC and v not in (None, "")}
+
+
+def _view(draft: dict[str, Any]) -> dict[str, Any]:
+    """A unit as Agent2 reads it: parent record + each child table as [{record: seq#, values}]."""
+    return {t: _clean(d) if isinstance(d, dict) else
+            [{"record": r.get(REC, i), "values": _clean(r)} for i, r in enumerate(d)] for t, d in draft.items()}
+
+
+def _child(draft: dict[str, Any], table: str, record: int) -> dict[str, Any]:
+    for i, r in enumerate(draft[table]):
+        if r.get(REC, i) == record:
+            return r
+    raise LookupError(f"{table} has no record {record} (left: {[r.get(REC, i) for i, r in enumerate(draft[table])]})")
+
+
+@_safe
+def get_units(keys: list[str]) -> dict:
+    """Get whole units (parent record + related records with their record numbers) for several keys at once.
+
+    Args:
+        keys: Unit keys, e.g. ["K3", "K7"]; pass every key you need in ONE call.
+    """
+    out, errors = {}, []
+    for k in keys or []:
+        try:
+            out[str(k)] = _view(unit_draft(k))
+        except LookupError as e:
+            errors.append(str(e).strip("'\""))
+    return {"units": out, **({"errors": errors} if errors else {})}
+
+
+@_safe
+def get_parent(key: str) -> dict:
+    """Get the unit's parent record (all its fields).
+
+    Args:
+        key: Unit key, e.g. K3.
+    """
+    d = unit_draft(key)
+    return {"table": parent_of(d), "record": None, "values": _clean(d[parent_of(d)])}
+
+
+@_safe
+def get_child(key: str, record: int | None = None, table: str | None = None) -> dict:
+    """Get related records of a unit: one record (all fields) or, without record, all of them with their numbers.
+
+    Args:
+        key: Unit key, e.g. K3.
+        record: Optional record number (as given, stable after deletes); omit for all records.
+        table: Related table, e.g. PolStakes; optional when the unit has one related table.
+    """
+    d = unit_draft(key)
+    kids = [t for t, v in d.items() if isinstance(v, list)]
+    table = table or (kids[0] if len(kids) == 1 else None)
+    if table not in kids:
+        return {"error": f"name the related table: one of {kids}"}
+    if record is None:
+        return {"table": table, "records": _view(d)[table]}
+    return {"table": table, "record": record, "values": _clean(_child(d, table, int(record)))}
+
+
+@_safe
+def update_record(field: str, key: str, value: Any, record: int | None = None) -> dict:
+    """Fix a REPORTED violation: change one field of a unit's record in the working copy (A / B only).
+
+    Args:
+        field: Table.Field to change, e.g. PolStakes.StakerCodes.Unique.
+        key: Unit key, e.g. K3.
+        value: The new value.
+        record: Related record number (as given); omit (null) for the parent record.
+    """
+    b, d = _bound(), unit_draft(key)
+    t, f = split(field)
+    if field in b["locked"]:
+        return {"error": f"{field} is withheld - it cannot be changed"}
+    if value == "__delete__":
+        return {"error": "to delete a record use delete_records"}
+    if t not in d:
+        return {"error": f"unknown table {t!r}; tables: {sorted(d)}"}
+    rec = d[t] if isinstance(d[t], dict) else _child(d, t, int(record) if record is not None else -1)
+    if f not in rec:
+        return {"error": f"{field} is not filled in this unit yet - only filled fields can be changed"}
+    if str(rec[f]) == str(key):
+        return {"error": f"{field} is the unit key - it cannot be changed"}
+    num0 = None if isinstance(d[t], dict) else rec.get(REC, int(record))
+    why = b.get("allow") and b["allow"](str(key), t, num0, f)
+    if why:
+        return {"error": why}
+    old = rec[f]
+    rec[f] = value
+    num = None if isinstance(d[t], dict) else rec.get(REC, int(record))
+    sink = _UPDATES.get()
+    if sink is not None:
+        sink.append({"key": str(key), "table": t, "record": num, "field": f, "from": old, "to": value})
+    out = {"updated": field, "key": str(key), "record": num, "from": old, "to": value,
+           "note": "changed in the working copy (later reads see it); the run is updated after screening"}
+    if b["validate"]:
+        out["violations_after"] = b["validate"](str(key))
+    return out

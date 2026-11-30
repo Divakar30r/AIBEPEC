@@ -116,26 +116,28 @@ def test_rules_deviation_and_violation(count_dump):
     assert [d["by"] for d in dev["details"]] == ["judge", "code"] and viol["context_feedback"] == []
 
 
-def _run_files(tmp: Path) -> tuple[Path, Path]:
-    runs, logs = tmp / "runs", tmp / "logs"
+STAKES = [{"record": 0, "values": {"StakerName": "A", "StakerStatus": "active", "Gender": "M", "StakerCodes.Unique": "INS"}},
+          {"record": 1, "values": {"StakerName": "B", "StakerStatus": "removed", "Gender": "M", "StakerCodes.Unique": "INS"}},
+          {"record": 2, "values": {"StakerName": "C", "StakerStatus": "active", "Gender": "F", "StakerCodes.Unique": "CH"}}]
+TRACES = {"tr1": {
+    "inputs": {"units": {"1": "K1"}, "rules": "RULES-TEXT", "count_rules": "COUNT-TEXT",
+               "context": "CONTEXT FROM THE REVIEWER ..."},
+    "tools": [{"name": "get_units", "inputs": {"keys": ["K1", "K2"]},
+               "outputs": {"units": {"K1": {"PolMaster": {"PolicyStatus": "Lapsed"}, "PolStakes": STAKES}}}},
+              {"name": "count_values", "inputs": {"key": "K1", "field": "PolStakes.StakerCodes.Unique"}, "outputs": {}},
+              {"name": "delete_records", "inputs": {"key": "K1", "table": "PolStakes"}, "outputs": {}},
+              {"name": "update_record", "inputs": {"key": "K1", "field": "PolStakes.Gender", "record": 1}, "outputs": {}},
+              {"name": "date_status", "inputs": {"date": "2020-01-01"}, "outputs": {}}]}}
+
+
+def _run_files(tmp: Path):
+    """A review file whose unit points at trace tr1, and a fake LangSmith fetch for it."""
+    runs = tmp / "runs"
     runs.mkdir()
-    logs.mkdir()
-    stakes = [{"StakerName": "A", "StakerStatus": "active", "Gender": "M", "StakerCodes.Unique": "INS"},
-              {"StakerName": "B", "StakerStatus": "removed", "Gender": "M", "StakerCodes.Unique": "INS"},
-              {"StakerName": "C", "StakerStatus": "active", "Gender": "F", "StakerCodes.Unique": "CH"}]
-    (runs / "run_R1.json").write_text(json.dumps({"run_id": "R1", "units": [
-        {"unit_id": 1, "key": "K1", "draft": {"PolStakes": stakes[1:]}, "before_llm": {"PolStakes": stakes}}]}))
     (runs / "llm_review_R1.json").write_text(json.dumps({"units": [{"unit_id": 1, "key": "K1",
-        "conversions": [{"x": 1}], "suggestions": [], "count_decisions": [
+        "thread_id": "agent2_R1", "trace_id": "tr1", "conversions": [{"x": 1}], "suggestions": [], "count_decisions": [
             {"table": "PolStakes", "record": 0, "field": "__delete__", "reason": "policy lapsed: drop the active INS"}]}]}))
-    (logs / "session_R1_1_r1.json").write_text(json.dumps({"thread_id": "agent2_R1", "trace_id": "tr1", "round": 1,
-        "units_sent": {"1": {"draft": {"PolStakes": stakes}}}, "rules_sent": "RULES-TEXT", "count_rules_sent": "COUNT-TEXT",
-        "context_sent": "CONTEXT FROM THE REVIEWER ...", "tools_offered": True, "tool_calls": [
-            {"name": "get_values", "args": '{"unit_id": "1", "field": "PolStakes.StakerStatus"}'},
-            {"name": "count_values", "args": '{"unit_id": "1", "field": "PolStakes.StakerCodes.Unique"}'},
-            {"name": "delete_records", "args": '{"unit_id": "1", "table": "PolStakes"}'},
-            {"name": "get_value", "args": '{"unit_id": "1", "field": "PolMaster.PolicyStatus"}'}]}))
-    return runs, logs
+    return runs, TRACES.__getitem__
 
 
 def test_agent2_evaluators(tmp_path, count_dump):
@@ -143,11 +145,20 @@ def test_agent2_evaluators(tmp_path, count_dump):
     assert data["thread_id"] == "agent2_R1" and data["trace_id"] == "tr1"
     s = agent2.agent2_stats(data)
     assert s["R1"] == [{"K1": [{"A": 1, "B": 1, "C": 0}]}]
-    t = agent2.agent2_toolstats(data)
-    assert t["R1"] == [{"K1": [{"get": 2, "count": 1, "delete": 1}]}] and t["total_calls"] == 4
-    c = agent2.related_tables_choices(data)
+    t = agent2.agent2_toolstats(data)  # from the tool runs of the trace
+    assert t["R1"] == [{"K1": [{"get": 1, "count": 1, "delete": 1, "update": 1}]}, {"K2": [{"get": 1}]},
+                       {"(no unit)": [{"date": 1}]}]
+    assert t["total_calls"] == 5 and t["per_call"][0]["trace_id"] == "tr1"
+    c = agent2.related_tables_choices(data)  # records as Agent2 read them (get_units in the trace)
     assert c["Reason"] == [{"K1": ["PolStakes had duplicate records of type <PolStakes.StakerCodes.Unique=INS> "
                                    "and this one had <PolStakes.StakerStatus=active>"]}]
+
+
+def test_agent2_evals_need_langsmith(tmp_path, monkeypatch):
+    monkeypatch.delenv("LANGSMITH_API_KEY", raising=False)
+    runs, _ = _run_files(tmp_path)
+    with pytest.raises(RuntimeError, match="LangSmith"):
+        agent2.load("R1", runs)  # no fallback to session logs
 
 
 def test_tracing_off_is_a_noop(monkeypatch, tmp_path):

@@ -1,8 +1,12 @@
-"""Agent2 evaluators over one run (code only - the files already hold everything).
+"""Agent2 evaluators over one run, read from LangSmith (no session logs).
 
-Related_tables_Agent2_choices  why each related record Agent2 deleted was the one picked
-Agent2Stats                    per unit: how many A) conversions, B) count decisions, C) suggestions
-Agent2Toolstats                per unit: how many tool calls of each kind (get / count / delete / date / codes)
+Each unit in llm_review_<run_id>.json carries the trace of the last Agent2 call that reviewed it (trace_id,
+thread_id). That agent2_review trace holds what Agent2 was given (inputs: units, violations, rules, count_rules,
+context) and one child tool run per tool call (name, arguments, result).
+
+Related_tables_Agent2_choices  why each related record Agent2 deleted was the one picked (judge + code hint)
+Agent2Stats                    per unit: how many A) conversions, B) count decisions, C) suggestions (review file)
+Agent2Toolstats                per unit and per call: how many tool calls of each kind (tool runs in the traces)
 """
 from __future__ import annotations
 
@@ -11,13 +15,16 @@ import re
 import sys
 from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
-from .. import prompts
-from ..common import AGENT2_LOGS, COUNT_DUMP, REGISTRY_DUMP, RUNS, read_json
+from .. import prompts, tracing
+from ..common import COUNT_DUMP, REGISTRY_DUMP, RUNS, read_json
 
 TOOL_KIND = {"get_value": "get", "get_values": "get", "count_values": "count", "delete_records": "delete",
+             "get_units": "get", "get_parent": "get", "get_child": "get", "update_record": "update",
              "date_status": "date", "date_difference": "date", "state_lookup": "codes", "pincode_lookup": "codes"}
+
+Fetch = Callable[[str], dict[str, Any]]  # trace_id -> {"inputs": {...}, "tools": [{name, inputs, outputs}]}
 
 
 def latest_run_id(runs: Path = RUNS) -> str | None:
@@ -25,19 +32,44 @@ def latest_run_id(runs: Path = RUNS) -> str | None:
     return files[-1].stem[4:] if files else None
 
 
-def load(run_id: str, runs: Path = RUNS, logs: Path = AGENT2_LOGS) -> dict[str, Any]:
-    sessions = [read_json(p, {}) for p in sorted(logs.glob(f"session_{run_id}_*.json"))]
-    sessions = [s for s in sessions if s]
-    last = sessions[-1] if sessions else {}
-    return {"run_id": run_id, "run": read_json(runs / f"run_{run_id}.json", {}) or {},
-            "review": read_json(runs / f"llm_review_{run_id}.json", {}) or {}, "sessions": sessions,
-            "thread_id": last.get("thread_id") or f"agent2_{run_id}", "trace_id": last.get("trace_id")}
+def fetch_trace(trace_id: str) -> dict[str, Any]:
+    """One agent2_review trace from LangSmith: its inputs and its tool runs in call order."""
+    from langsmith import Client
+    root = Client().read_run(trace_id, load_child_runs=True)
+    tools: list[dict[str, Any]] = []
+
+    def walk(run: Any) -> None:
+        for c in sorted(getattr(run, "child_runs", None) or [], key=lambda r: r.start_time or 0):
+            if c.run_type == "tool":
+                tools.append({"name": c.name, "inputs": c.inputs or {}, "outputs": c.outputs or {}})
+            walk(c)
+    walk(root)
+    return {"inputs": root.inputs or {}, "tools": tools}
+
+
+def load(run_id: str, runs: Path = RUNS, fetch: Fetch | None = None) -> dict[str, Any]:
+    """The run's review file + every Agent2 trace its units point to (fetched from LangSmith)."""
+    if fetch is None:
+        if not tracing.enabled():
+            raise RuntimeError("the Agent2 evals read the LangSmith traces - set LANGSMITH_API_KEY and "
+                               "LANGSMITH_TRACING=true in MultiAgent/.env (and run Agent2 with tracing on)")
+        fetch = fetch_trace
+    path = runs / f"llm_review_{run_id}.json"
+    if not path.exists():
+        known = sorted(p.stem[len("llm_review_"):] for p in runs.glob("llm_review_*.json"))[-5:]
+        raise RuntimeError(f"no Agent2 review for run {run_id!r} ({path.name} not found); recent runs: {known}")
+    review = read_json(path, {}) or {}
+    ids = list(dict.fromkeys(u["trace_id"] for u in review.get("units", []) if u.get("trace_id")))
+    if review.get("units") and not ids:
+        raise RuntimeError(f"run {run_id}: its review has no trace ids (reviewed with tracing off) - nothing to read")
+    traces = {t: fetch(t) for t in ids}
+    return {"run_id": run_id, "review": review, "traces": traces,
+            "thread_id": next((u["thread_id"] for u in review.get("units", []) if u.get("thread_id")), f"agent2_{run_id}"),
+            "trace_id": ids[-1] if ids else None}
 
 
 def _keys(data: dict[str, Any]) -> dict[str, str]:
-    out = {str(u["unit_id"]): u.get("key") or str(u["unit_id"]) for u in data["run"].get("units", [])}
-    out.update({str(u["unit_id"]): u.get("key") or out.get(str(u["unit_id"])) for u in data["review"].get("units", [])})
-    return out
+    return {str(u["unit_id"]): u.get("key") or str(u["unit_id"]) for u in data["review"].get("units", [])}
 
 
 def _head(data: dict[str, Any], name: str) -> dict[str, Any]:
@@ -46,35 +78,52 @@ def _head(data: dict[str, Any], name: str) -> dict[str, Any]:
 
 def agent2_stats(data: dict[str, Any]) -> dict[str, Any]:
     keys = _keys(data)
-    per = [{keys.get(str(u["unit_id"]), str(u["unit_id"])): [{
+    per = [{keys[str(u["unit_id"])]: [{
         "A": len(u.get("conversions") or []), "B": len(u.get("count_decisions") or []),
         "C": len(u.get("suggestions") or [])}]} for u in data["review"].get("units", [])]
     totals = Counter()
     for p in per:
         totals.update(next(iter(p.values()))[0])
-    return {**_head(data, "Agent2Stats"), data["run_id"]: per, "totals": dict(totals),
-            "units_reviewed": len(per)}
+    return {**_head(data, "Agent2Stats"), data["run_id"]: per, "totals": dict(totals), "units_reviewed": len(per)}
+
+
+def _who(inputs: dict[str, Any]) -> list[str]:
+    """The unit key(s) a tool call was about (get_units: every key it read; date / code tools: none)."""
+    if inputs.get("keys"):
+        return [str(k) for k in inputs["keys"]]
+    return [str(inputs["key"])] if inputs.get("key") else ["(no unit)"]
 
 
 def agent2_toolstats(data: dict[str, Any]) -> dict[str, Any]:
-    keys = _keys(data)
     per_unit: dict[str, Counter] = {}
     per_call = []
-    for s in data["sessions"]:
+    for tid, tr in data["traces"].items():
         call = Counter()
-        for c in s.get("tool_calls") or []:
-            try:
-                uid = str(json.loads(c.get("args") or "{}").get("unit_id"))
-            except (json.JSONDecodeError, AttributeError):
-                uid = "?"
-            kind = TOOL_KIND.get(c.get("name"), c.get("name"))
-            per_unit.setdefault(keys.get(uid, uid), Counter())[kind] += 1
+        for t in tr["tools"]:
+            kind = TOOL_KIND.get(t["name"], t["name"])
+            for k in _who(t["inputs"]):
+                per_unit.setdefault(k, Counter())[kind] += 1
             call[kind] += 1
-        if s.get("tools_offered"):
-            per_call.append({"trace_id": s.get("trace_id"), "round": s.get("round"), "batch": s.get("batch"),
-                             "tools": dict(call), "calls": sum(call.values())})
+        per_call.append({"trace_id": tid, "units": tr["inputs"].get("units"), "tools": dict(call),
+                         "calls": sum(call.values())})
     return {**_head(data, "Agent2Toolstats"), data["run_id"]: [{k: [dict(v)]} for k, v in per_unit.items()],
-            "per_call": per_call, "total_calls": sum(sum(v.values()) for v in per_unit.values())}
+            "per_call": per_call, "total_calls": sum(c["calls"] for c in per_call)}
+
+
+def _seen_records(trace: dict[str, Any], key: str) -> dict[str, dict[int, dict[str, Any]]]:
+    """The unit's related records as Agent2 READ them (get_units / get_child results in the trace), by seq#."""
+    out: dict[str, dict[int, dict[str, Any]]] = {}
+    for t in trace["tools"]:
+        res = t["outputs"] or {}
+        if t["name"] == "get_units":
+            for table, recs in ((res.get("units") or {}).get(key) or {}).items():
+                if isinstance(recs, list):
+                    for r in recs:
+                        out.setdefault(table, {}).setdefault(r["record"], r["values"])
+        elif t["name"] == "get_child" and str(t["inputs"].get("key")) == key and res.get("table"):
+            for r in res.get("records") or ([{"record": res["record"], "values": res["values"]}] if "values" in res else []):
+                out.setdefault(res["table"], {}).setdefault(r["record"], r["values"])
+    return out
 
 
 def _count_fields(table: str) -> list[str]:
@@ -90,10 +139,11 @@ def _rule_fields(table: str) -> list[str]:
     return sorted(f[len(table) + 1:] for f in rules if f.startswith(table + "."))
 
 
-def _why(table: str, idx: int, gone: set[int], recs: list[dict[str, Any]], agent_reason: str = "") -> str:
+def _why(table: str, idx: int, gone: set[int], recs: dict[int, dict[str, Any]], agent_reason: str = "") -> str:
+    """Code hint: what set the deleted record (seq# idx) apart from the duplicates kept."""
     rec = recs[idx]
     for f in _count_fields(table) or []:
-        group = [i for i, r in enumerate(recs) if r.get(f) == rec.get(f)]
+        group = sorted(i for i, r in recs.items() if r.get(f) == rec.get(f))
         if len(group) < 2:
             continue
         kept = [i for i in group if i not in gone]
@@ -104,31 +154,24 @@ def _why(table: str, idx: int, gone: set[int], recs: list[dict[str, Any]], agent
             v = str(rec.get(k) or "").lower()
             return k.split(".")[-1].lower() in said or (len(v) > 1 and re.search(rf"\b{re.escape(v)}\b", said) is not None)
         candidates = set(_rule_fields(table)) | {k for k in rec if "status" in k.lower()}
-        order = sorted(candidates, key=lambda k: (not in_reason(k), "status" not in k.lower(), k))
-        for k in order:  # a field where the deleted record stands apart from the ones kept
-            if k == f or k not in rec:
-                continue
-            if kept and all(recs[i].get(k) != rec.get(k) for i in kept):
+        for k in sorted(candidates, key=lambda k: (not in_reason(k), "status" not in k.lower(), k)):
+            if k != f and k in rec and kept and all(recs[i].get(k) != rec.get(k) for i in kept):
                 return f"{what} and this one had <{table}.{k}={rec.get(k)}>"
-        if idx == min(group):
+        if idx == group[0]:
             return f"{what} and it was first hence picked"
-        if idx == max(group):
+        if idx == group[-1]:
             return f"{what} and it was last hence picked"
         return f"{what} and it was randomly picked among the duplicates"
     return f"{table} record {idx} was deleted though no count-rule value was duplicated"
 
 
-def _session_for(data: dict[str, Any], uid: str) -> dict[str, Any] | None:
-    """The latest Agent2 call that was sent this unit (its draft, rules and context = what Agent2 saw)."""
-    return next((s for s in reversed(data["sessions"]) if uid in (s.get("units_sent") or {})), None)
-
-
-def _judge_unit(judge, key: str, session: dict[str, Any], uid: str, items: list[dict[str, Any]]) -> dict[tuple, dict]:
+def _judge_unit(judge, key: str, inputs: dict[str, Any], seen: dict[str, Any],
+                items: list[dict[str, Any]]) -> dict[tuple, dict]:
     from ..common import parse_json_reply
     user = prompts.CHOICES_USER.format(
-        rules=session.get("rules_sent") or "(not recorded)", count_rules=session.get("count_rules_sent") or "(not recorded)",
-        context=session.get("context_sent") or "REVIEWER CONTEXT: (none)", key=key,
-        draft=json.dumps(session["units_sent"][uid].get("draft"), ensure_ascii=False),
+        rules=inputs.get("rules") or "(not recorded)", count_rules=inputs.get("count_rules") or "(not recorded)",
+        context=inputs.get("context") or "REVIEWER CONTEXT: (none)", key=key,
+        draft=json.dumps(seen, ensure_ascii=False, default=str),
         deletions=json.dumps([{k: it[k] for k in ("table", "record", "agent2_reason", "observed")} for it in items],
                              ensure_ascii=False))
     reply = parse_json_reply(judge(prompts.CHOICES_SYSTEM, user))
@@ -136,35 +179,34 @@ def _judge_unit(judge, key: str, session: dict[str, Any], uid: str, items: list[
 
 
 def related_tables_choices(data: dict[str, Any], judge=None) -> dict[str, Any]:
-    """Why each deleted related record was the one picked. With a judge: judged against exactly what Agent2 was
-    sent (session log: units_sent, rules_sent, count_rules_sent, context_sent); the code reason is its hint and
-    the fallback (no judge, no session for the unit, or a judge failure)."""
+    """Why each deleted related record was the one picked, judged against what Agent2 was given (the trace's
+    inputs) and the records it read through its tools; the code reason is the judge's hint (and the result when
+    there is no judge or the judge fails)."""
     keys = _keys(data)
-    units = {str(u["unit_id"]): u for u in data["run"].get("units", [])}
     out, details = [], []
     for rv in data["review"].get("units", []):
-        uid = str(rv["unit_id"])
+        uid, key = str(rv["unit_id"]), keys[str(rv["unit_id"])]
         dels: dict[str, set[int]] = {}
         for c in rv.get("count_decisions") or []:
             if c.get("field") == "__delete__" and isinstance(c.get("record"), int):
                 dels.setdefault(c["table"], set()).add(c["record"])
         if not dels:
             continue
-        u, key = units.get(uid) or {}, keys.get(uid, uid)
-        session = _session_for(data, uid)
-        sent = ((session or {}).get("units_sent") or {}).get(uid, {}).get("draft") or {}
+        trace = data["traces"].get(rv.get("trace_id")) or {"inputs": {}, "tools": []}
+        seen = _seen_records(trace, key)
         items = []
         for table, gone in dels.items():
-            recs = sent.get(table) or (u.get("before_llm") or {}).get(table) or (u.get("draft") or {}).get(table) or []
+            recs = seen.get(table) or {}
             for i in sorted(gone):
                 agent = next((c.get("reason") for c in rv["count_decisions"]
                               if c.get("table") == table and c.get("record") == i), None)
-                why = _why(table, i, gone, recs, agent or "") if 0 <= i < len(recs) else f"{table} record {i} not found in the unit"
+                why = _why(table, i, gone, recs, agent or "") if i in recs else \
+                    f"{table} record {i}: Agent2 did not read it with a tool"
                 items.append({"unit": key, "table": table, "record": i, "agent2_reason": agent, "observed": why,
-                              "reason": why, "verdict": None, "by": "code"})
-        if judge and session:
+                              "reason": why, "verdict": None, "by": "code", "trace_id": rv.get("trace_id")})
+        if judge and trace["inputs"]:
             try:
-                verdicts = _judge_unit(judge, key, session, uid, items)
+                verdicts = _judge_unit(judge, key, trace["inputs"], seen, items)
                 for it in items:
                     v = verdicts.get((it["table"], it["record"]))
                     if v and v.get("reason"):

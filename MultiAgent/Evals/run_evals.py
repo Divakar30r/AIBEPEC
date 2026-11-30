@@ -86,7 +86,11 @@ def run_agent2(run_id: str | None, judge: Judge | None = None) -> list[dict[str,
     if not run_id:
         print("no run file in DataGenerator/output", file=sys.stderr)
         return []
-    data = agent2.load(run_id)
+    try:
+        data = agent2.load(run_id)  # the run's Agent2 traces, from LangSmith
+    except RuntimeError as e:
+        print(f"Agent2 evals skipped: {e}", file=sys.stderr)
+        return []
     with tracing.trace("evals_agent2", data["thread_id"], {"run_id": run_id}, agent="Evals") as rt:
         return _shown(rt, [agent2.related_tables_choices(data, judge), agent2.agent2_stats(data),
                            agent2.agent2_toolstats(data)])

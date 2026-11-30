@@ -2,7 +2,7 @@
   "programs": [
     {
       "id": "expiration-effective-plus-term",
-      "rule": "ExpirationDate is always EffectiveDate + Term",
+      "rule": "ExpirationDate is always EffectiveDate+Term",
       "fields": [
         "PolMaster.ExpirationDate",
         "PolMaster.EffectiveDate",
@@ -26,40 +26,74 @@
           }
         }
       },
-      "fix": {
-        "do": [
+      "check": {
+        "op": "eq",
+        "args": [
           {
-            "set": "PolMaster.ExpirationDate",
-            "to": {
-              "fn": "date_difference",
-              "args": {
-                "date": {
-                  "get": "PolMaster.EffectiveDate"
-                },
-                "period": {
-                  "get": "PolMaster.Term"
-                }
+            "get": "PolMaster.ExpirationDate"
+          },
+          {
+            "fn": "date_difference",
+            "args": {
+              "date": {
+                "get": "PolMaster.EffectiveDate"
+              },
+              "period": {
+                "get": "PolMaster.Term"
               }
             }
           }
         ]
       },
+      "fix": {
+        "set": "PolMaster.ExpirationDate",
+        "to": {
+          "fn": "date_difference",
+          "args": {
+            "date": {
+              "get": "PolMaster.EffectiveDate"
+            },
+            "period": {
+              "get": "PolMaster.Term"
+            }
+          }
+        }
+      },
       "status": "approved",
-      "dump_version": "16c8c2eef4c3/5b5854c7922e",
+      "context": "ExpirationDate is derived from EffectiveDate and Term. Do not set it directly; if it is wrong, correct EffectiveDate or Term (or leave for a human).",
+      "dump_version": "16c8c2eef4c3/147cfbecedc7",
       "history": [
         {
-          "at": "2026-11-30T17:33:50",
-          "feedback": "Great! set the FIX as date_difference(date: PolMaster.EffectiveDate, period: PolMaster.Term)",
-          "explanation": "Added the check comparing ExpirationDate to date_difference(EffectiveDate, Term) and set the fix to the same date_difference expression the user requested.",
+          "at": "2026-11-30T20:45:12",
+          "feedback": "Set FIX as date_difference(date: PolMaster.EffectiveDate, period: PolMaster.Term)",
+          "explanation": "Added the fix the user requested: set ExpirationDate to date_difference(EffectiveDate, period=Term).",
           "samples": 0,
           "before": {
-            "rule": "ExpirationDate is always EffectiveDate + Term",
+            "rule": "ExpirationDate is always EffectiveDate+Term",
             "fields": [
               "PolMaster.ExpirationDate",
               "PolMaster.EffectiveDate",
               "PolMaster.Term"
             ],
-            "check": null,
+            "check": {
+              "op": "eq",
+              "args": [
+                {
+                  "get": "PolMaster.ExpirationDate"
+                },
+                {
+                  "fn": "date_difference",
+                  "args": {
+                    "date": {
+                      "get": "PolMaster.EffectiveDate"
+                    },
+                    "period": {
+                      "get": "PolMaster.Term"
+                    }
+                  }
+                }
+              ]
+            },
             "fix": null,
             "derives": {
               "field": "PolMaster.ExpirationDate",
@@ -80,10 +114,10 @@
               }
             },
             "kind": null,
-            "context": null
+            "context": "ExpirationDate is derived from EffectiveDate and Term. Do not set it directly; if it is wrong, correct EffectiveDate or Term (or leave for a human)."
           },
           "after": {
-            "rule": "ExpirationDate is always EffectiveDate + Term",
+            "rule": "ExpirationDate is always EffectiveDate+Term",
             "fields": [
               "PolMaster.ExpirationDate",
               "PolMaster.EffectiveDate",
@@ -109,22 +143,18 @@
               ]
             },
             "fix": {
-              "do": [
-                {
-                  "set": "PolMaster.ExpirationDate",
-                  "to": {
-                    "fn": "date_difference",
-                    "args": {
-                      "date": {
-                        "get": "PolMaster.EffectiveDate"
-                      },
-                      "period": {
-                        "get": "PolMaster.Term"
-                      }
-                    }
+              "set": "PolMaster.ExpirationDate",
+              "to": {
+                "fn": "date_difference",
+                "args": {
+                  "date": {
+                    "get": "PolMaster.EffectiveDate"
+                  },
+                  "period": {
+                    "get": "PolMaster.Term"
                   }
                 }
-              ]
+              }
             },
             "derives": {
               "field": "PolMaster.ExpirationDate",
@@ -143,35 +173,19 @@
                   }
                 }
               }
-            }
+            },
+            "kind": null,
+            "context": "ExpirationDate is derived from EffectiveDate and Term. Do not set it directly; if it is wrong, correct EffectiveDate or Term (or leave for a human)."
           },
           "outcome": "accepted"
         }
       ],
-      "check": {
-        "op": "eq",
-        "args": [
-          {
-            "get": "PolMaster.ExpirationDate"
-          },
-          {
-            "fn": "date_difference",
-            "args": {
-              "date": {
-                "get": "PolMaster.EffectiveDate"
-              },
-              "period": {
-                "get": "PolMaster.Term"
-              }
-            }
-          }
-        ]
-      },
+      "kind": null,
       "errors": []
     },
     {
-      "id": "at-least-one-active-staker-if-not-expired",
-      "rule": "At least one active staker if policy not expired",
+      "id": "policy-not-expired-needs-active-staker",
+      "rule": "At least one active if policy not expired",
       "fields": [
         "PolMaster.PolicyStatus",
         "PolStakes.StakerStatus"
@@ -204,17 +218,17 @@
         ]
       },
       "fix": null,
-      "context": "If PolicyStatus is not Expired and no active staker exists, a human must decide which staker to reactivate or whether to change the policy status.",
       "status": "draft",
-      "dump_version": "16c8c2eef4c3/5b5854c7922e",
+      "context": "If PolicyStatus is not Expired, at least one PolStakes record must have StakerStatus Active. Use count_values on PolStakes.StakerStatus with value Active; if zero, a human must decide whether to add or reactivate a staker.",
+      "dump_version": "16c8c2eef4c3/147cfbecedc7",
       "errors": []
     },
     {
-      "id": "ins-staker-count",
-      "rule": "Exactly one INS staker per policy",
+      "id": "ins-count-exactly-one",
+      "rule": "INS: 1..1 (any)",
       "fields": [
-        "PolMaster.PolicyType",
-        "PolStakes.StakerCodes.Unique"
+        "PolStakes.StakerCodes.Unique",
+        "PolMaster.PolicyType"
       ],
       "check": {
         "op": "eq",
@@ -230,99 +244,169 @@
         ]
       },
       "fix": null,
-      "context": "Use count_values to check the number of INS stakers. If zero, add an INS record; if more than one, remove the surplus record after human review consider matching PolMaster.PolicyStatus and PolStakes.Status while deleting because can't leave an inactive Stakeholder for an active policy",
       "status": "context",
-      "dump_version": "16c8c2eef4c3/5b5854c7922e",
+      "context": "Every policy must have exactly one INS stakeholder. Use count_values on PolStakes.StakerCodes.Unique with value INS; if not 1, a human must add or remove the INS record. Ensure PolicyStatus match with remaining INS  PolStakes.Status record\nIf PolicyType allows, convert extras into SPS or CH and accordingly suggest corrections for the other fields",
+      "dump_version": "16c8c2eef4c3/147cfbecedc7",
       "errors": []
     },
     {
-      "id": "sps-staker-count",
-      "rule": "SPS staker allowed only for AC, CI, CI-CANCER policies, at most one",
+      "id": "sps-count-allowed",
+      "rule": "SPS: 0..1 (CI,CI-CANCER); not allowed (DI,TL,AC)",
       "fields": [
-        "PolMaster.PolicyType",
-        "PolStakes.StakerCodes.Unique"
+        "PolStakes.StakerCodes.Unique",
+        "PolMaster.PolicyType"
       ],
       "check": {
         "op": "or",
         "args": [
           {
-            "op": "in",
+            "op": "and",
             "args": [
               {
-                "get": "PolMaster.PolicyType"
+                "op": "in",
+                "args": [
+                  {
+                    "get": "PolMaster.PolicyType"
+                  },
+                  [
+                    "CI",
+                    "CI-CANCER"
+                  ]
+                ]
               },
-              [
-                "AC",
-                "CI",
-                "CI-CANCER"
-              ]
+              {
+                "op": "le",
+                "args": [
+                  {
+                    "fn": "count_values",
+                    "args": {
+                      "field": "PolStakes.StakerCodes.Unique",
+                      "value": "SPS"
+                    }
+                  },
+                  1
+                ]
+              }
             ]
           },
           {
-            "op": "eq",
+            "op": "and",
             "args": [
               {
-                "fn": "count_values",
-                "args": {
-                  "field": "PolStakes.StakerCodes.Unique",
-                  "value": "SPS"
-                }
+                "op": "in",
+                "args": [
+                  {
+                    "get": "PolMaster.PolicyType"
+                  },
+                  [
+                    "DI",
+                    "TL",
+                    "AC"
+                  ]
+                ]
               },
-              0
+              {
+                "op": "eq",
+                "args": [
+                  {
+                    "fn": "count_values",
+                    "args": {
+                      "field": "PolStakes.StakerCodes.Unique",
+                      "value": "SPS"
+                    }
+                  },
+                  0
+                ]
+              }
             ]
           }
         ]
       },
       "fix": null,
-      "context": "For DI and TL policies, SPS stakers are not allowed.\nOthers policy types, Use count_values to check; if present, remove the SPS record. Consider PolMaster.PolicyStatus and PolStakes.Status are matching when records are to be removed.",
       "status": "context",
-      "dump_version": "16c8c2eef4c3/5b5854c7922e",
+      "context": "For CI and CI-CANCER, SPS count must be 0 or 1. For DI, TL, AC, SPS count must be 0. Use count_values on PolStakes.StakerCodes.Unique with value SPS; if broken, a human must add or remove the SPS record.\nEnsure PolicyStatus match with remaining SPS PolStakes.Status record\nIf PolicyType allows, convert extras into INS or CH and accordingly suggest corrections for the other fields",
+      "dump_version": "16c8c2eef4c3/147cfbecedc7",
       "errors": []
     },
     {
-      "id": "ch-staker-count",
-      "rule": "CH staker allowed only for AC, CI, CI-CANCER policies, at most two",
+      "id": "ch-count-allowed",
+      "rule": "CH: 0..2 (CI,CI-CANCER); not allowed (DI,TL,AC)",
       "fields": [
-        "PolMaster.PolicyType",
-        "PolStakes.StakerCodes.Unique"
+        "PolStakes.StakerCodes.Unique",
+        "PolMaster.PolicyType"
       ],
       "check": {
         "op": "or",
         "args": [
           {
-            "op": "in",
+            "op": "and",
             "args": [
               {
-                "get": "PolMaster.PolicyType"
+                "op": "in",
+                "args": [
+                  {
+                    "get": "PolMaster.PolicyType"
+                  },
+                  [
+                    "CI",
+                    "CI-CANCER"
+                  ]
+                ]
               },
-              [
-                "AC",
-                "CI",
-                "CI-CANCER"
-              ]
+              {
+                "op": "le",
+                "args": [
+                  {
+                    "fn": "count_values",
+                    "args": {
+                      "field": "PolStakes.StakerCodes.Unique",
+                      "value": "CH"
+                    }
+                  },
+                  2
+                ]
+              }
             ]
           },
           {
-            "op": "eq",
+            "op": "and",
             "args": [
               {
-                "fn": "count_values",
-                "args": {
-                  "field": "PolStakes.StakerCodes.Unique",
-                  "value": "CH"
-                }
+                "op": "in",
+                "args": [
+                  {
+                    "get": "PolMaster.PolicyType"
+                  },
+                  [
+                    "DI",
+                    "TL",
+                    "AC"
+                  ]
+                ]
               },
-              0
+              {
+                "op": "eq",
+                "args": [
+                  {
+                    "fn": "count_values",
+                    "args": {
+                      "field": "PolStakes.StakerCodes.Unique",
+                      "value": "CH"
+                    }
+                  },
+                  0
+                ]
+              }
             ]
           }
         ]
       },
       "fix": null,
-      "context": "Consider CH records which match the StakerAge as mentioned in Count dependencies, also the count. Ensure PolStakes.Status matches with PolMaster.PolicyStatus",
       "status": "context",
-      "dump_version": "16c8c2eef4c3/5b5854c7922e",
+      "context": "For CI and CI-CANCER, CH count must be 0, 1, or 2. For DI, TL, AC, CH count must be 0. Use count_values on PolStakes.StakerCodes.Unique with value CH; if broken, a human must add or remove CH records.\nEnsure PolicyStatus match with remaining INS  PolStakes.Status record\nIf PolicyType allows, convert extras into INS or SPS, accordingly suggest corrections for the other fields",
+      "dump_version": "16c8c2eef4c3/147cfbecedc7",
       "errors": []
     }
   ],
-  "compiled_at": "2026-11-30T17:28:41"
+  "compiled_at": "2026-11-30T20:39:39"
 }

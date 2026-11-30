@@ -52,6 +52,17 @@ def trace(name: str, thread_id: str, inputs: dict[str, Any] | None = None, **met
         yield rt
 
 
+@contextmanager
+def span(name: str, run_type: str = "tool", inputs: dict[str, Any] | None = None) -> Iterator[Any]:
+    """A child run inside the current trace (e.g. one Agent2 tool call); None when tracing is off."""
+    if not enabled():
+        yield None
+        return
+    import langsmith as ls
+    with ls.trace(name, run_type, inputs=inputs or {}, project_name=project()) as rt:
+        yield rt
+
+
 def flush() -> None:
     """Send every pending trace / feedback before the process exits (else LangSmith's background thread is
     cut off at interpreter shutdown: "can't create new thread at interpreter shutdown")."""

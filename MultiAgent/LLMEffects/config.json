@@ -7,6 +7,8 @@
   "max_rounds": 2,
   "session_log": true,
   "tool_batch_size": 3,
+  "tools_send_drafts": false,
+  "tool_max_rounds": 8,
   "paths": {
     "registry_dump": "../DAGRegistry/registry_dump.json",
     "count_dump": "../DAGRegistry/count_dump.json",

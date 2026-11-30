@@ -95,3 +95,69 @@ def test_delete_records_removes_from_the_working_copy():
 def test_delete_is_not_a_program_function():
     from Tools import steps
     assert "delete_records" not in steps.FUNCS
+
+
+def _units():
+    import copy
+    work = copy.deepcopy(UNIT)
+    for i, r in enumerate(work["PolStakes"]):
+        r[data.REC] = i
+    return {"P1": work}
+
+
+def test_key_tools_read_whole_records_with_stable_numbers():
+    units = _units()
+    with data.bind_units(units):
+        u = data.get_units(["P1", "nope"])
+        assert u["units"]["P1"]["PolMaster"]["PolicyType"] == "CI" and "nope" in u["errors"][0]
+        assert u["units"]["P1"]["PolStakes"][2] == {"record": 2, "values": UNIT["PolStakes"][2]}  # no __record__
+        assert data.get_parent("P1") == {"table": "PolMaster", "record": None, "values": UNIT["PolMaster"]}
+        with data.bind(units["P1"]):
+            data.delete_records("PolStakes", [{"StakerName": "B"}])
+        assert data.get_child("P1", 2)["values"]["StakerName"] == "C"  # still record 2 after record 1 was deleted
+        assert [r["record"] for r in data.get_child("P1")["records"]] == [0, 2]
+        assert "no record 1" in data.get_child("P1", 1)["error"]
+
+
+def test_update_record_changes_the_working_copy_and_reports_checks():
+    units = _units()
+    with data.bind_units(units, locked={"PolStakes.StakerName"}, validate=lambda k: [{"field": "x", "key": k}]), \
+            data.collect_updates() as sink:
+        out = data.update_record("PolStakes.StakerCodes.Unique", "P1", "CH", record=2)
+        assert out["from"] == "INS" and out["violations_after"] == [{"field": "x", "key": "P1"}]
+        with data.bind(units["P1"]):
+            assert data.count_values("PolStakes.StakerCodes.Unique", "INS") == {"count": 1}  # later counts see it
+        assert data.update_record("PolMaster.PolicyStatus", "P1", "Active")["record"] is None  # parent: no record
+        assert "withheld" in data.update_record("PolStakes.StakerName", "P1", "Z", record=0)["error"]
+        assert "unit key" in data.update_record("PolMaster.PolicyNumber", "P1", "P2")["error"]
+        assert "delete_records" in data.update_record("PolStakes.Gender", "P1", "__delete__", record=0)["error"]
+        assert "not filled" in data.update_record("PolStakes.StakerAge", "P1", 30, record=0)["error"]
+        assert "unknown key" in data.update_record("PolStakes.Gender", "P9", "M", record=0)["error"]
+    assert [(s["table"], s["record"], s["field"], s["to"]) for s in sink] == [
+        ("PolStakes", 2, "StakerCodes.Unique", "CH"), ("PolMaster", None, "PolicyStatus", "Active")]
+    assert UNIT["PolStakes"][2]["StakerCodes.Unique"] == "INS"  # only the working copy changed
+
+
+def test_key_tools_are_agent2_only():
+    from Tools import steps
+    for f in registry.AGENT2_KEY_TOOLS:
+        assert f.__name__ not in steps.FUNCS and f not in registry.TOOLS
+
+
+def test_key_tools_send_only_filled_fields():
+    units = _units()
+    units["P1"]["PolStakes"][0]["Gender"] = None
+    units["P1"]["PolMaster"]["SystemDate"] = ""
+    with data.bind_units(units):
+        assert "Gender" not in data.get_child("P1", 0)["values"]
+        assert "SystemDate" not in data.get_parent("P1")["values"]
+        assert "Gender" not in data.get_units(["P1"])["units"]["P1"]["PolStakes"][0]["values"]
+
+
+def test_update_record_only_where_allowed():
+    units = _units()
+    allow = lambda k, t, r, f: None if (t, r, f) == ("PolStakes", 2, "StakerCodes.Unique") else "not reported"  # noqa: E731
+    with data.bind_units(units, allow=allow):
+        assert data.update_record("PolStakes.StakerCodes.Unique", "P1", "CH", record=2)["to"] == "CH"
+        assert data.update_record("PolMaster.EffectiveDate", "P1", "2021-01-01") == {"error": "not reported"}
+    assert units["P1"]["PolMaster"]["EffectiveDate"] == "2021-09-10"  # refused: unchanged

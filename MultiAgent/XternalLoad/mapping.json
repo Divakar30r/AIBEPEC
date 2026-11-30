@@ -12,7 +12,7 @@
       "target": "PolMaster.PolicyNumber",
       "csv_column": "policy_id",
       "confidence": "high",
-      "reason": "Unique policy identifier in both",
+      "reason": "Unique policy identifier",
       "csv_format": "text",
       "db_format": "text"
     },
@@ -28,7 +28,7 @@
       "target": "PolMaster.EffectiveDate",
       "csv_column": null,
       "confidence": "low",
-      "reason": "No CSV column clearly represents policy effective date",
+      "reason": "No separate effective date column in CSV",
       "csv_format": null,
       "db_format": null
     },
@@ -36,7 +36,7 @@
       "target": "PolMaster.ExpirationDate",
       "csv_column": null,
       "confidence": "low",
-      "reason": "No CSV column clearly represents policy expiration date",
+      "reason": "No expiration/maturity date column in CSV",
       "csv_format": null,
       "db_format": null
     },
@@ -44,7 +44,7 @@
       "target": "PolMaster.PolicyStatus",
       "csv_column": null,
       "confidence": "low",
-      "reason": "No CSV column represents policy status",
+      "reason": "No policy status column in CSV",
       "csv_format": null,
       "db_format": null
     },
@@ -52,7 +52,7 @@
       "target": "PolMaster.Language",
       "csv_column": null,
       "confidence": "low",
-      "reason": "No CSV column represents communication language",
+      "reason": "No language column in CSV",
       "csv_format": null,
       "db_format": null
     },
@@ -68,7 +68,7 @@
       "target": "PolMaster.ThirdParty",
       "csv_column": null,
       "confidence": "low",
-      "reason": "No CSV column indicates vendor/third-party sourcing",
+      "reason": "No vendor/third-party column in CSV",
       "csv_format": null,
       "db_format": null
     },
@@ -84,7 +84,7 @@
       "target": "PolMaster.Term",
       "csv_column": null,
       "confidence": "low",
-      "reason": "No CSV column represents policy term in years",
+      "reason": "No term/duration column in CSV",
       "csv_format": null,
       "db_format": null
     },
@@ -92,7 +92,7 @@
       "target": "PolMaster.Frequency",
       "csv_column": null,
       "confidence": "low",
-      "reason": "No CSV column represents premium payment frequency",
+      "reason": "No premium frequency column in CSV",
       "csv_format": null,
       "db_format": null
     },
@@ -100,7 +100,7 @@
       "target": "PolStakes.PolicyNumber",
       "csv_column": "policy_id",
       "confidence": "high",
-      "reason": "Links to policy master via policy identifier",
+      "reason": "Linking field to PolMaster",
       "csv_format": "text",
       "db_format": "text"
     },
@@ -124,7 +124,7 @@
       "target": "PolStakes.StakerCodes",
       "csv_column": null,
       "confidence": "low",
-      "reason": "No CSV column contains stakeholder role codes",
+      "reason": "No stakeholder role codes column in CSV",
       "csv_format": null,
       "db_format": null
     },
@@ -132,7 +132,7 @@
       "target": "PolStakes.StakerContact",
       "csv_column": null,
       "confidence": "low",
-      "reason": "No CSV column contains contact details (address, mobile, mail)",
+      "reason": "No contact details column in CSV",
       "csv_format": null,
       "db_format": null
     },
@@ -140,7 +140,7 @@
       "target": "PolStakes.StakerStatus",
       "csv_column": null,
       "confidence": "low",
-      "reason": "No CSV column represents stakeholder status",
+      "reason": "No stakeholder status column in CSV",
       "csv_format": null,
       "db_format": null
     }
@@ -180,24 +180,24 @@
   ],
   "data_quality_issues": [
     {
-      "column": "policy_type",
-      "issue": "Values are lowercase with underscores (individual, family_floater, senior_citizen); target PolicyType sample is uppercase abbreviation (TL). May need mapping/transformation."
+      "column": "state",
+      "issue": "CSV uses full state names (e.g., Uttar Pradesh) but target JurisdictionState expects 2-letter Indian state codes (e.g., UP); mapping requires transformation."
     },
     {
-      "column": "state",
-      "issue": "Full state names (e.g., Uttar Pradesh) instead of 2-letter codes required by JurisdictionState; needs conversion."
+      "column": "policy_type",
+      "issue": "CSV values (individual, family_floater, senior_citizen) may not match target PolicyType codes (e.g., TL); mapping requires validation."
     },
     {
       "column": "sum_insured",
-      "issue": "Integer values; target SumInsured is numeric. No decimal precision issue but type conversion needed."
+      "issue": "CSV values are integers (e.g., 500000) but target SumInsured is numeric; no decimal point present, but type conversion is straightforward."
     },
     {
       "column": "age",
-      "issue": "Integer values; target StakerAge is smallint. Range 18-83 fits smallint."
+      "issue": "CSV age is integer; target StakerAge is smallint, which is compatible."
     },
     {
-      "column": "policy_id",
-      "issue": "Format AAA9{6} (e.g., IND105753) differs from target PolicyNumber sample S123812; may need format normalization."
+      "column": "policy_start_date",
+      "issue": "CSV date format is YYYY-MM-DD; target SystemDate is date, compatible."
     }
   ]
 }
