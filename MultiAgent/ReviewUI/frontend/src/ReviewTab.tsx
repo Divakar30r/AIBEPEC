@@ -33,7 +33,7 @@ export default function ReviewTab(ctx: Ctx) {
     () =>
       units.map((u) => ({
         unit: u.unit_id, key: u.key, status: u.status, halted_before_level: u.halted_before_level,
-        attempts: u.attempts ?? 0, llm: u.llm_review?.status ?? '',
+        attempts: u.attempts ?? 0, llm: u.llm_review?.status ?? '', assignee: u.assignee ?? '',
         field_errors: u.violations.filter((v) => (v.kind ?? 'field') === 'field').length,
         count_errors: u.violations.filter((v) => v.kind === 'count').length,
       })),
@@ -55,6 +55,7 @@ export default function ReviewTab(ctx: Ctx) {
     { key: 'count_errors', header: 'Count errors', filter: 'range' },
     { key: 'attempts', header: 'Re-runs', filter: 'range' },
     { key: 'llm', header: 'LLM review', filter: 'multi' },
+    { key: 'assignee', header: 'Assigned to', filter: 'multi' },
   ]
   const applyA = () =>
     busy('Applying LLM conversions and re-running...', api<Record<string, string>>(`/runs/${run.run_id}/llm-apply`, 'POST', { unit_ids: withA }))
@@ -106,7 +107,7 @@ function UnitDialog({ u, onClose, ...ctx }: Ctx & { u: Unit; onClose: () => void
       PaperProps={{ sx: { width: '97vw', height: '95vh', maxWidth: 'none', m: 1 } }}>
       <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1 }}>
         <Box flexGrow={1}>
-          <b>Unit {u.unit_id} - {u.key}</b> · {u.status} ({stage}){rv ? ` · LLM: ${rv.status}` : ''}
+          <b>Unit {u.unit_id} - {u.key}</b> · {u.status} ({stage}){rv ? ` · LLM: ${rv.status}` : ''}{u.assignee ? ` · Assigned to ${u.assignee}` : ''}
           {u.attempts ? ` · re-runs: ${u.attempts}` : ''}
           {u.status === 'completed' && <Chip size="small" label="view only" sx={{ ml: 1 }} />}
         </Box>

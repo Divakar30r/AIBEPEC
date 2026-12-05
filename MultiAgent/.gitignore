@@ -9,3 +9,6 @@ LLMEffects/LLMfeedback.json
 node_modules/
 ReviewUI/frontend/dist/
 Evals/results/
+Slack/assignments.json
+Slack/assignments.tmp
+UserMgmt/users.json

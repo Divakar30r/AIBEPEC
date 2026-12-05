@@ -77,6 +77,7 @@ export interface Unit {
   llm_deleted?: { table: string; record: number; values: Row; attempt: number }[] // records Agent2's B) deleted
   llm_review: Row | null
   edit: { cells: EditCell[]; delete: Record<string, number[]> } | null
+  assignee?: string | null // local user name, accepted via CaseBOT in Slack (read-only)
 }
 
 export interface Run {

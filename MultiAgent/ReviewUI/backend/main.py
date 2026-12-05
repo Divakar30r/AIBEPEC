@@ -27,6 +27,7 @@ import weights as fb_weights  # noqa: E402
 from schema import build_plan  # noqa: E402
 from settings import load_config  # noqa: E402
 from source import load_db_formats  # noqa: E402
+from Slack import assignments  # noqa: E402
 
 app = FastAPI(title="ReviewUI")
 LOCK = threading.Lock()  # one writer at a time on run files and LLMfeedback.json
@@ -103,7 +104,9 @@ def run(run_id: str) -> dict[str, Any]:
         d = _read(p)
     reviews = review_logic.load_llm_review(p, d["run_id"])
     rules, dbf = review_logic.rules_dump(cfg), load_db_formats(cfg)
+    assigned = assignments.for_run(d["run_id"])  # accepted via CaseBOT (Slack); read-only here
     for u in d["units"]:
+        u["assignee"] = assigned.get(u["unit_id"])
         rv = review_logic.llm_for(reviews, u)
         u["llm_review"] = rv
         u["edit"] = review_logic.edit_plan(cfg, rules, dbf, u, rv) if u["status"] == "needs_review" else None
