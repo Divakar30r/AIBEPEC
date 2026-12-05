@@ -1,0 +1,7 @@
+{
+  "users": [
+    {"local": "Admin", "slack_email": "admin@example.com", "role": "Admin"},
+    {"local": "CI", "slack_email": "ci.user@example.com", "role": "CI"},
+    {"local": "NonCI", "slack_email": "nonci.user@example.com", "role": "NonCI"}
+  ]
+}
