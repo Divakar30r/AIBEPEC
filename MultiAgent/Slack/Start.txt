@@ -1,0 +1,105 @@
+ I saw Slack/Start.txt is empty, so this guide starts from scratch. Nothing has been built yet.
+
+1. Create the SlackBot (one-time, at api.slack.com/apps)
+
+1. Click Create New App → From scratch, name it SlackBot, and pick your workspace.
+2. OAuth & Permissions → Bot Token Scopes. Add:
+   - chat:write: post messages and DMs;
+   - im:write: open a DM with a user;
+   - users:read and users:read.email: look up a user by their email;
+   - app_mentions:read: notice @SlackBot mentions;
+   - channels:history and im:history: read replies (later, for the LLM and MCP parts);
+   - files:write / files:read (optional).
+3. Install to Workspace. Copy the Bot User OAuth Token (xoxb-…) into a new Slack/.env as SLACK_BOT_TOKEN.
+4. Socket Mode → turn it on, and create an app-level token with the connections:write scope. It looks like xapp-…; store it as SLACK_APP_TOKEN in the same .env.
+   - With Socket Mode there's no webhook URL to configure. The bot opens an outbound websocket to Slack, so it works on localhost with no public URL or ngrok.
+5. Interactivity & Shortcuts → turn it on (this makes Accept/Reject button clicks reach the bot). In Socket Mode no Request URL is needed.
+6. Event Subscriptions → turn it on and subscribe to the bot events app_mention and message.im.
+7. In Slack, invite the bot to the review channel: /invite @SlackBot.
+
+Webhook alternative (later, when deployed): turn Socket Mode off and set the Request URLs for Events and Interactivity to your public FastAPI endpoint, e.g. https://<host>/slack/events. Slack verifies the URL with a url_verification challenge, and every request must be checked with the Signing Secret (Basic Information page). Your endpoint must answer within 3 seconds.
+
+Incoming Webhooks are a separate, simpler feature: a fixed URL that can only post into one channel. Fine for one-way notices, but they can't send DMs or receive button clicks, so they're not enough here.
+
+2. The Slack API calls you need
+
+┌─────────────┬──────────────────────────────────┐
+│   Purpose   │               Call               │
+├─────────────┼──────────────────────────────────┤
+│ Map an      │ users.lookupByEmail(email) →     │
+│ email to a  │ user.id (U…)                     │
+│ Slack user  │                                  │
+├─────────────┼──────────────────────────────────┤
+│ Open a DM   │ conversations.open(users=U…) →   │
+│             │ channel id (D…)                  │
+├─────────────┼──────────────────────────────────┤
+│ Send the    │ chat.postMessage(channel, text,  │
+│ assignment  │ blocks=[...Accept/Reject         │
+│ with        │ buttons, value="run#-unit#"])    │
+│ buttons     │                                  │
+├─────────────┼──────────────────────────────────┤
+│ Show the    │ chat.update(channel, ts, ...)    │
+│ result on   │ replaces the buttons with        │
+│ the message │ "Accepted by …"                  │
+├─────────────┼──────────────────────────────────┤
+│ Notify the  │ chat.postMessage(channel=C…,     │
+│ admin in a  │ text="<@U_admin> Run 3-Unit 7    │
+│ channel     │ rejected")                       │
+├─────────────┼──────────────────────────────────┤
+│ Read a      │                                  │
+│ thread      │ conversations.replies(channel,   │
+│ (later,     │ ts)                              │
+│ LLM/MCP)    │                                  │
+├─────────────┼──────────────────────────────────┤
+│ Show a name │                                  │
+│  for a      │ users.info(user)                 │
+│ mention     │                                  │
+├─────────────┼──────────────────────────────────┤
+│ Files       │ files.getUploadURLExternal +     │
+│ (optional)  │ files.completeUploadExternal     │
+└─────────────┴──────────────────────────────────┘
+
+These are the events you'll receive:
+- block_actions: a button was clicked. It carries user.id, actions[0].value, and the message ts. You must ack() within 3 seconds.
+- app_mention and message.im: free text sent to the bot.
+
+Library: slack_bolt (Python), which includes slack_sdk. Bolt handles Socket Mode, ack, and request signatures.
+
+3. User config (Slack/users.json, as you described)
+
+{
+  "users": [
+    {"local": "divakar", "slack_email": "...", "role": "Admin"},
+    {"local": "ciuser1", "slack_email": "...", "role": "CI"},
+    {"local": "user2",   "slack_email": "...", "role": "NonCI"}
+  ]
+}
+- At startup, call users.lookupByEmail and cache slack_id for each user. Don't hand-edit Slack ids.
+- The role field is optional for now. It's a placeholder for UserMgmt later.
+
+4. Recording assignments (minimal)
+
+The app owns the state. Store it in a small Slack/assignments.json, or alongside the run file:
+{"3-7": {"run_id": "3", "unit_id": "7", "assignee": "ciuser1", "status": "Pending",
+         "slack": {"channel": "D…", "ts": "…"}, "updated": "..."}}
+- Assign (ReviewUI admin action → a FastAPI endpoint):
+  a. look up the user's slack_id;
+  b. open a DM;
+  c. post the buttons;
+  d. save the record with status Pending and the message's channel/ts.
+- Button click (bot):
+  a. ack();
+  b. look up the record by its value (run#-unit#);
+  c. check the clicker is the assignee;
+  d. set the status to Accepted or Rejected;
+  e. chat.update the message;
+  f. on Reject, post in the channel tagging the admin.
+- UI: ReviewUI reads assignments.json to show who has each unit and its status.
+
+5. How it runs
+
+A separate process: uv run python -m Slack.bot, using Bolt with SocketModeHandler. ReviewUI's backend imports a small Slack/client.py (WebClient) to send the assignment DM. The bot process handles only incoming events.
+
+MCP isn't needed for this step. It comes in later, for reading threads into Notes and for the sweep of unassigned items.
+
+Fetch and follow the instructions at https://docs.slack.dev/agent-setup/prompt.md using --app A0CPJUJUA4S --template bolt-blank-template --team T0CPLPDE44R
