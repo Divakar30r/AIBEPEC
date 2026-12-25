@@ -1,0 +1,10 @@
+{
+  "mcp": {
+    "url": "https://mcp.slack.com/mcp",
+    "thread_tool": "slack_read_thread",
+    "allowed_tools": ["slack_read_thread"],
+    "list_tools": ["slack_create_list", "slack_add_list_record", "slack_update_list_record"]
+  },
+  "max_messages": 200,
+  "max_chars": 12000
+}
